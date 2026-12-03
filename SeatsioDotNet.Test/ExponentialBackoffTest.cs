@@ -17,7 +17,7 @@ public class ExponentialBackoffTest : SeatsioClientTest
         Assert.Equal(429, (int) response.StatusCode);
 
         var duration = DateTimeOffset.Now.ToUnixTimeSeconds() - start.ToUnixTimeSeconds();
-        Assert.True(duration > 10);
+        Assert.True(duration > 6); // equal jitter: at least half of 400 + 800 + 1600 + 3200 + 6400 ms
         Assert.True(duration < 30);
     }
 

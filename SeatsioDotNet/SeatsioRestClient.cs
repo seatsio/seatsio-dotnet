@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
@@ -13,18 +15,14 @@ using RestSharp.Serializers.Json;
 using SeatsioDotNet;
 using SeatsioDotNet.Idempotency;
 
-/// <summary>
-/// RestSharp client that sends idempotency keys on writes and retries requests when that is safe.
-/// Every RestSharp call made through <see cref="IRestClient"/> (including the <c>ExecuteAsync&lt;T&gt;</c>
-/// extension methods) runs through the retry loop.
-/// </summary>
 public class SeatsioRestClient : RestClient, IRestClient
 {
     public const string IdempotencyKeyHeader = "Idempotency-Key";
     public const int DefaultMaxRetries = 5;
 
     private static readonly TimeSpan NeverSentRetryWindow = TimeSpan.FromSeconds(30);
-    private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(5); // shorter than the 10 s request timeout, so it fires first
+    internal static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan ConnectTimeout = RequestTimeout / 2;
     private static readonly ConditionalWeakTable<RestRequest, SeatsioException> Failures = new();
     internal static readonly JsonSerializerOptions SharedJsonSerializerOptions = SeatsioJsonSerializerOptions();
 
@@ -34,14 +32,14 @@ public class SeatsioRestClient : RestClient, IRestClient
     private readonly Guid? _idempotencyKey;
     private readonly IdempotencyKeyWindow _inheritedWindow;
 
-    internal IdempotencyState State { get; }
+    internal SharedIdempotencyState State { get; }
 
     public SeatsioRestClient(RestClientOptions restClientOptions, int maxRetries = DefaultMaxRetries, HttpClient httpClient = null)
-        : this(restClientOptions, httpClient ?? CreateHttpClient(), new IdempotencyState(maxRetries, SystemRetryClock.Instance), null, null)
+        : this(restClientOptions, httpClient ?? CreateHttpClient(), new SharedIdempotencyState(maxRetries, SystemRetryClock.Instance), null, null)
     {
     }
 
-    internal SeatsioRestClient(RestClientOptions restClientOptions, HttpClient httpClient, IdempotencyState state,
+    internal SeatsioRestClient(RestClientOptions restClientOptions, HttpClient httpClient, SharedIdempotencyState state,
         Guid? idempotencyKey, IdempotencyKeyWindow inheritedWindow)
         : base(httpClient, restClientOptions, configureSerialization: ConfigureSerialization)
     {
@@ -53,16 +51,12 @@ public class SeatsioRestClient : RestClient, IRestClient
         _inheritedWindow = inheritedWindow;
     }
 
-    /// <summary>A client that shares the HTTP stack, default headers and idempotency state, with its own key settings.</summary>
     internal SeatsioRestClient Derive(Guid idempotencyKey, IdempotencyKeyWindow inheritedWindow)
     {
         var derived = new SeatsioRestClient(_options, _httpClient, State, idempotencyKey, inheritedWindow);
-        foreach (var parameter in DefaultParameters)
+        foreach (var parameter in DefaultParametersMissingFrom(derived.DefaultParameters))
         {
-            if (derived.DefaultParameters.TryFind(parameter.Name!) == null)
-            {
-                derived.DefaultParameters.AddParameter(parameter);
-            }
+            derived.DefaultParameters.AddParameter(parameter);
         }
 
         return derived;
@@ -87,7 +81,7 @@ public class SeatsioRestClient : RestClient, IRestClient
         Failures.Remove(request);
         var call = IsWrite(request.Method) ? PrepareWrite(request) : null;
         var key = call != null ? (Guid?) Guid.Parse(request.Parameters.TryFind(IdempotencyKeyHeader)!.Value!.ToString()!) : null;
-        var start = State.Clock.Now;
+        var start = State.Clock.Elapsed;
 
         for (var retryCount = 0;; retryCount++)
         {
@@ -100,7 +94,7 @@ public class SeatsioRestClient : RestClient, IRestClient
                 var neverSent = NeverSent(response.ErrorException);
                 if (!cancellationToken.IsCancellationRequested)
                 {
-                    var mayRetry = (call?.Failed(neverSent) ?? neverSent) && !RejectedBeforeSending(response.ErrorException);
+                    var mayRetry = (call?.MayRetryAfterTransportFailure(neverSent) ?? neverSent) && !RejectedBeforeSending(response.ErrorException);
                     TimeSpan? deadline = neverSent ? start + NeverSentRetryWindow : null;
                     if (mayRetry && await WaitBeforeRetry(retryCount, call, deadline, TimeSpan.Zero, cancellationToken))
                     {
@@ -109,7 +103,7 @@ public class SeatsioRestClient : RestClient, IRestClient
                 }
                 else if (call != null && !neverSent)
                 {
-                    call.Failed(false);
+                    call.MayRetryAfterTransportFailure(false);
                 }
 
                 Failures.AddOrUpdate(request, SeatsioException.FromConnectionFailure(
@@ -145,7 +139,6 @@ public class SeatsioRestClient : RestClient, IRestClient
         }
     }
 
-    /// <summary>Runs <paramref name="request"/> through the retry loop, also when called on this class directly.</summary>
     public new Task<RestResponse> ExecuteAsync(RestRequest request, CancellationToken cancellationToken = default)
     {
         return ((IRestClient) this).ExecuteAsync(request, cancellationToken);
@@ -160,15 +153,17 @@ public class SeatsioRestClient : RestClient, IRestClient
     {
         var call = new WriteCall(State, Route(request), _inheritedWindow);
         request.AddOrUpdateHeader(IdempotencyKeyHeader, (_idempotencyKey ?? Guid.NewGuid()).ToString());
-        foreach (var parameter in DefaultParameters)
+        foreach (var parameter in DefaultParametersMissingFrom(request.Parameters, _writeClient.DefaultParameters))
         {
-            if (request.Parameters.TryFind(parameter.Name!) == null && _writeClient.DefaultParameters.TryFind(parameter.Name!) == null)
-            {
-                request.AddParameter(parameter);
-            }
+            request.AddParameter(parameter);
         }
 
         return call;
+    }
+
+    private IEnumerable<Parameter> DefaultParametersMissingFrom(params ParametersCollection[] collections)
+    {
+        return DefaultParameters.Where(parameter => collections.All(c => c.TryFind(parameter.Name!) == null));
     }
 
     private async Task<bool> WaitBeforeRetry(int retryCount, WriteCall call, TimeSpan? deadline, TimeSpan retryAfter,
@@ -180,7 +175,7 @@ public class SeatsioRestClient : RestClient, IRestClient
         }
 
         var backoff = (1L << (retryCount + 2)) * 100;
-        var delay = TimeSpan.FromMilliseconds(backoff / 2 + State.Clock.Jitter(backoff / 2));
+        var delay = TimeSpan.FromMilliseconds(backoff / 2 + State.Clock.JitterMs(backoff / 2));
         if (retryAfter > delay)
         {
             delay = retryAfter;
@@ -191,7 +186,7 @@ public class SeatsioRestClient : RestClient, IRestClient
             return false;
         }
 
-        if (deadline != null && State.Clock.Now + delay > deadline)
+        if (deadline != null && State.Clock.Elapsed + delay > deadline)
         {
             return false;
         }
@@ -308,7 +303,6 @@ public class SeatsioRestClient : RestClient, IRestClient
     {
         var handler = new SocketsHttpHandler
         {
-            // RestSharp follows redirects itself, and only for reads
             AllowAutoRedirect = false,
             ConnectCallback = (context, cancellationToken) =>
                 ConnectWithTimeoutAsync(context.DnsEndPoint, connect, connectTimeout, cancellationToken)

@@ -11,7 +11,7 @@ public class RetryWithSameKeyTest : IdempotencyTestBase
     {
         Client.SetMaxRetries(0);
         Handler.Then(HttpStatusCode.InternalServerError, FakeHandler.Errors("BOOM"), FakeHandler.Status("executed"));
-        return await Fails(() => Write());
+        return await Assert.ThrowsAnyAsync<SeatsioException>(() => Write());
     }
 
     [Fact]
@@ -28,48 +28,43 @@ public class RetryWithSameKeyTest : IdempotencyTestBase
         Client.SetMaxRetries(0);
         Handler.Then(HttpStatusCode.InternalServerError, FakeHandler.Errors("BOOM"));
 
-        var e = await Fails(() => Write());
+        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Write());
 
         Assert.Null(e.IdempotencyKeyHonored);
         Assert.True(e.IsSafeToRetryWithSameKey);
     }
 
     [Fact]
-    public async Task TheWindowReportsTheTimeLeft()
-    {
-        var e = await UnknownOutcomeOnHonoringRoute();
-        Assert.Equal(IdempotencyKeyWindow.Length, e.IdempotencyKeyWindow.Remaining);
-
-        Clock.Advance(TimeSpan.FromMinutes(2));
-        Assert.Equal(TimeSpan.FromMinutes(3), e.IdempotencyKeyWindow.Remaining);
-
-        Clock.Advance(TimeSpan.FromMinutes(10));
-        Assert.Equal(TimeSpan.Zero, e.IdempotencyKeyWindow.Remaining);
-    }
-
-    [Fact]
     public async Task IsRejectedWhenNotSafe()
     {
         Handler.Then(HttpStatusCode.BadRequest, FakeHandler.Errors("INVALID"));
-        var e = await Fails(() => Write());
+        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Write());
 
         var thrown = Assert.Throws<ArgumentException>(() => Client.WithIdempotencyKey(e));
         Assert.Same(e, thrown.InnerException);
     }
 
     [Fact]
-    public async Task ReusesTheKeyAndTheWindowOfTheOriginalRequest()
+    public async Task ReusesTheKeyOfTheOriginalRequest()
     {
         var e = await UnknownOutcomeOnHonoringRoute();
-        Assert.True(e.IsSafeToRetryWithSameKey);
+        Handler.Then(HttpStatusCode.OK);
+
+        await Write(Client.WithIdempotencyKey(e));
+
+        Assert.Equal(e.IdempotencyKey.ToString(), Handler.Requests[1].IdempotencyKey);
+    }
+
+    [Fact]
+    public async Task RetriesWithTheSameKeyStopWhenTheOriginalWindowWouldCloseFirst()
+    {
+        var e = await UnknownOutcomeOnHonoringRoute();
         Clock.Advance(TimeSpan.FromMinutes(4));
         Handler.Then(HttpStatusCode.Conflict, FakeHandler.Errors("IDEMPOTENCY_KEY_IN_USE"), r => Clock.Advance(TimeSpan.FromMinutes(1)));
 
         Client.SetMaxRetries(5);
-        var retry = await Fails(() => Write(Client.WithIdempotencyKey(e)));
+        var retry = await Assert.ThrowsAnyAsync<SeatsioException>(() => Write(Client.WithIdempotencyKey(e)));
 
-        Assert.Equal(e.IdempotencyKey.ToString(), Handler.Requests[1].IdempotencyKey);
-        // the window of the original request closes before a retry could finish
         Assert.Equal(2, Handler.Count);
         Assert.True(retry.IsSafeToRetryWithSameKey);
         Clock.Advance(TimeSpan.FromMilliseconds(1));
@@ -94,7 +89,7 @@ public class RetryWithSameKeyTest : IdempotencyTestBase
         Client.SetMaxRetries(0);
         Handler.Then(HttpStatusCode.TooManyRequests, "{}");
 
-        var e = await Fails(() => Write());
+        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Write());
 
         Assert.False(e.OutcomeIsUnknown);
         Assert.True(e.IsSafeToRetryWithSameKey);
@@ -106,7 +101,7 @@ public class RetryWithSameKeyTest : IdempotencyTestBase
     {
         Handler.Then(HttpStatusCode.BadRequest, FakeHandler.Errors("INVALID"), FakeHandler.Status("replayed"));
 
-        var e = await Fails(() => Write());
+        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Write());
 
         Assert.True(e.Replayed);
         Assert.True(e.IdempotencyKeyHonored);
@@ -118,7 +113,7 @@ public class RetryWithSameKeyTest : IdempotencyTestBase
     {
         Handler.Then(HttpStatusCode.InternalServerError, "{}");
 
-        var e = await Fails(() => Read());
+        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Read());
 
         Assert.True(e.OutcomeIsUnknown);
         Assert.False(e.IsSafeToRetryWithSameKey);

@@ -31,28 +31,16 @@ public class SeatsioException : Exception
         RequestId = requestId;
     }
 
-    /// <summary>The idempotency key that was sent with the request, or null for reads.</summary>
     public Guid? IdempotencyKey { get; private set; }
 
-    /// <summary>
-    /// Whether the server honored the idempotency key: true or false when the response said so in its
-    /// <c>Idempotency-Key-Status</c> header, and null when it did not or when there was no response.
-    /// </summary>
     public bool? IdempotencyKeyHonored { get; private set; }
 
-    /// <summary>The server returned the stored result of an earlier attempt with the same idempotency key.</summary>
     public bool Replayed { get; private set; }
 
-    /// <summary>Whether the server may have executed the request. When false, it did not.</summary>
     public bool OutcomeIsUnknown { get; private set; }
 
-    /// <summary>
-    /// Whether repeating the request with <see cref="SeatsioClient.WithIdempotencyKey(SeatsioException)"/>
-    /// cannot execute it twice. Turns false once the idempotency key window closes.
-    /// </summary>
     public bool IsSafeToRetryWithSameKey => _safeToRetryWithSameKey && (_window == null || _window.IsOpen);
 
-    /// <summary>The idempotency key window of the original request, if its outcome is unknown.</summary>
     public IdempotencyKeyWindow IdempotencyKeyWindow => OutcomeIsUnknown ? _window : null;
 
     private static string ExceptionMessage(List<SeatsioApiError> errors)
@@ -74,7 +62,7 @@ public class SeatsioException : Exception
     internal static SeatsioException From(RestResponse response, Guid? idempotencyKey, bool routeHonorsKeys,
         bool mayHaveRun, IdempotencyKeyWindow window)
     {
-        var parsed = ResponseInspection.Parse(response);
+        var parsed = ResponseInspection.ParseOrNull(response);
         var statusCode = (int) response.StatusCode;
         var errors = parsed?.Errors;
         var requestId = parsed?.RequestId;

@@ -19,7 +19,7 @@ internal sealed class FakeClock : IRetryClock
     public Func<long, long> JitterFunction { get; set; } = _ => 0;
     public Func<CancellationToken, Task> BeforeSleep { get; set; } = _ => Task.CompletedTask;
 
-    public TimeSpan Now
+    public TimeSpan Elapsed
     {
         get
         {
@@ -49,7 +49,7 @@ internal sealed class FakeClock : IRetryClock
         }
     }
 
-    public long Jitter(long maxInclusive) => JitterFunction(maxInclusive);
+    public long JitterMs(long maxMsInclusive) => JitterFunction(maxMsInclusive);
 }
 
 internal sealed record RecordedRequest(HttpMethod Method, Uri Uri, string IdempotencyKey, string WorkspaceKey, string ClientLib,

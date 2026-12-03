@@ -28,7 +28,7 @@ namespace SeatsioDotNet
 
         private readonly SeatsioRestClient RestClient;
 
-        internal IdempotencyState IdempotencyState => RestClient.State;
+        internal SharedIdempotencyState SharedIdempotencyState => RestClient.State;
 
         static SeatsioClient()
         {
@@ -60,11 +60,6 @@ namespace SeatsioDotNet
             TicketBuyers = new TicketBuyers.TicketBuyers(RestClient);
         }
 
-        /// <summary>
-        /// Returns a new client that sends <paramref name="idempotencyKey"/> with every write. This client is unchanged.
-        /// The new client shares retry settings and what it learns about the server with this one.
-        /// </summary>
-        /// <param name="idempotencyKey">a random (version 4) UUID</param>
         public SeatsioClient WithIdempotencyKey(Guid idempotencyKey)
         {
             if (!IsRandomUuid(idempotencyKey))
@@ -75,11 +70,6 @@ namespace SeatsioDotNet
             return new SeatsioClient(RestClient.Derive(idempotencyKey, null));
         }
 
-        /// <summary>
-        /// Returns a new client that repeats a failed write with the idempotency key of <paramref name="exception"/>,
-        /// within the idempotency key window of the original request. Only allowed when
-        /// <see cref="SeatsioException.IsSafeToRetryWithSameKey"/> is true. This client is unchanged.
-        /// </summary>
         public SeatsioClient WithIdempotencyKey(SeatsioException exception)
         {
             ArgumentNullException.ThrowIfNull(exception);
@@ -91,10 +81,6 @@ namespace SeatsioDotNet
             return new SeatsioClient(RestClient.Derive(exception.IdempotencyKey!.Value, exception.IdempotencyKeyWindow));
         }
 
-        /// <summary>
-        /// Sets how many times a request is retried. 0 disables retries. Applies to this client and to every client
-        /// derived from it or that it was derived from.
-        /// </summary>
         public SeatsioClient SetMaxRetries(int maxRetries)
         {
             ArgumentOutOfRangeException.ThrowIfNegative(maxRetries);
@@ -122,10 +108,10 @@ namespace SeatsioDotNet
             var options = new RestClientOptions(baseUrl)
             {
                 Authenticator = new HttpBasicAuthenticator(secretKey, null),
-                Timeout = TimeSpan.FromSeconds(10)
+                Timeout = SeatsioRestClient.RequestTimeout
             };
             var client = new SeatsioRestClient(options, httpClient ?? SeatsioRestClient.CreateHttpClient(),
-                new IdempotencyState(SeatsioRestClient.DefaultMaxRetries, clock), null, null);
+                new SharedIdempotencyState(SeatsioRestClient.DefaultMaxRetries, clock), null, null);
             client.AddDefaultHeader("X-Client-Lib", ".NET");
 
             if (!string.IsNullOrEmpty(workspaceKey))
@@ -138,10 +124,6 @@ namespace SeatsioDotNet
     }
 }
 
-/// <summary>
-/// Retries now happen in <see cref="SeatsioRestClient"/>, for every <see cref="HttpClient"/>. This handler no longer
-/// retries and ignores <c>maxRetries</c>: use <see cref="SeatsioClient.SetMaxRetries"/> instead.
-/// </summary>
 [Obsolete("SeatsioMessageHandler no longer retries and ignores maxRetries. Retries are built into SeatsioClient, " +
           "whatever HttpClient it uses: set their number with SeatsioClient.SetMaxRetries(n), and pass an HttpClient " +
           "whose handler has AllowAutoRedirect = false.")]

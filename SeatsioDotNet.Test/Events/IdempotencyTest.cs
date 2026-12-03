@@ -84,12 +84,12 @@ public class IdempotencyTest : SeatsioClientTest
         var losingHandler = new LoseTheResponseOfRequest(2) { InnerHandler = new HttpClientHandler { AllowAutoRedirect = false } };
         var clientWithLostResponses = CreateSeatsioClient(secretKey, new HttpClient(losingHandler));
 
-        var first = await clientWithLostResponses.Events.CreateAsync(chart.Key); // the client learns that the server honors keys
-        var second = await clientWithLostResponses.Events.CreateAsync(chart.Key); // response lost, retried with the same key, replayed
+        var learnsThatKeysAreHonored = await clientWithLostResponses.Events.CreateAsync(chart.Key);
+        var replayedAfterTheLostResponse = await clientWithLostResponses.Events.CreateAsync(chart.Key);
 
         Assert.Equal(3, losingHandler.Requests);
         var events = await client.Events.ListAllAsync().ToListAsync();
-        Assert.Equal(new[] { first.Id, second.Id }.Order(), events.Select(e => e.Id).Order());
+        Assert.Equal(new[] { learnsThatKeysAreHonored.Id, replayedAfterTheLostResponse.Id }.Order(), events.Select(e => e.Id).Order());
     }
 
     private class LoseTheResponseOfRequest(int requestToLose) : DelegatingHandler

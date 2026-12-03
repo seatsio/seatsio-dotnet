@@ -13,6 +13,11 @@ namespace SeatsioDotNet.Test.Idempotency;
 
 public class RequestsTest : IdempotencyTestBase
 {
+    private const string NilUuid = "00000000-0000-0000-0000-000000000000";
+    private const string Version1Uuid = "6ba7b810-9dad-11d1-80b4-00c04fd430c8";
+    private const string Version3Uuid = "a3bb189e-8bf9-3888-9912-ace4e6543002";
+    private const string Version4UuidWithWrongVariant = "1b4e28ba-2fa1-4d2b-c83f-b4c0de1f2a10";
+
     [Fact]
     public async Task ReadsSendNoKey()
     {
@@ -66,10 +71,10 @@ public class RequestsTest : IdempotencyTestBase
     }
 
     [Theory]
-    [InlineData("00000000-0000-0000-0000-000000000000")]
-    [InlineData("6ba7b810-9dad-11d1-80b4-00c04fd430c8")] // version 1
-    [InlineData("a3bb189e-8bf9-3888-9912-ace4e6543002")] // version 3
-    [InlineData("1b4e28ba-2fa1-4d2b-c83f-b4c0de1f2a10")] // version 4, wrong variant
+    [InlineData(NilUuid)]
+    [InlineData(Version1Uuid)]
+    [InlineData(Version3Uuid)]
+    [InlineData(Version4UuidWithWrongVariant)]
     public void InvalidKeysAreRejected(string key)
     {
         Assert.Throws<ArgumentException>(() => Client.WithIdempotencyKey(Guid.Parse(key)));
@@ -80,7 +85,7 @@ public class RequestsTest : IdempotencyTestBase
     {
         Handler.Then(HttpStatusCode.Found, null, r => r.Headers.Location = new Uri(BaseUrl + "/elsewhere"));
 
-        var e = await Fails(() => Write());
+        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Write());
 
         Assert.Single(Handler.Requests);
         Assert.True(e.OutcomeIsUnknown);
@@ -96,7 +101,7 @@ public class RequestsTest : IdempotencyTestBase
             return FakeHandler.Json(HttpStatusCode.OK, "{}");
         });
 
-        var e = await Fails(() => Write());
+        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Write());
 
         Assert.Single(Handler.Requests);
         Assert.True(e.OutcomeIsUnknown);
@@ -172,7 +177,7 @@ public class RequestsBypassTest : IdempotencyTestBase
     {
         Handler.Then(HttpStatusCode.TooManyRequests).Then(HttpStatusCode.OK);
         var restClient = new SeatsioRestClient(new RestClientOptions(BaseUrl), new HttpClient(Handler),
-            new IdempotencyState(SeatsioRestClient.DefaultMaxRetries, Clock), null, null);
+            new SharedIdempotencyState(SeatsioRestClient.DefaultMaxRetries, Clock), null, null);
 
         await restClient.ExecuteAsync(new RestRequest("/charts"));
 
@@ -185,7 +190,7 @@ public class RequestsBypassTest : IdempotencyTestBase
         var interceptor = new CountingInterceptor();
         var options = new RestClientOptions(BaseUrl) { Interceptors = { interceptor } };
         var restClient = new SeatsioRestClient(options, new HttpClient(Handler),
-            new IdempotencyState(SeatsioRestClient.DefaultMaxRetries, Clock), null, null);
+            new SharedIdempotencyState(SeatsioRestClient.DefaultMaxRetries, Clock), null, null);
 
         await restClient.ExecuteAsync(new RestRequest("/charts", Method.Post));
 

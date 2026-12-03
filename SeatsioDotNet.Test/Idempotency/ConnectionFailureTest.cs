@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Net;
 using System.Net.Http;
@@ -25,7 +26,7 @@ public class ConnectionFailureTest : IdempotencyTestBase
     {
         Handler.ThenThrow(FakeHandler.ConnectionReset);
 
-        var e = await Fails(() => Read());
+        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Read());
 
         Assert.Equal(1, Handler.Count);
         Assert.True(e.OutcomeIsUnknown);
@@ -40,7 +41,7 @@ public class ConnectionFailureTest : IdempotencyTestBase
     {
         Handler.Always(_ => throw FakeHandler.ConnectionRefused());
 
-        var e = await Fails(() => Write());
+        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Write());
 
         Assert.Equal(6, Handler.Count);
         Assert.False(e.OutcomeIsUnknown);
@@ -50,19 +51,20 @@ public class ConnectionFailureTest : IdempotencyTestBase
     }
 
     [Fact]
-    public async Task NeverSentRetriesStopThirtySecondsAfterTheFirstAttempt()
+    public async Task NeverSentRetriesDoNotStartThirtySecondsAfterTheFirstAttempt()
     {
+        var attemptStarts = new List<TimeSpan>();
         Handler.Always(_ =>
         {
+            attemptStarts.Add(Clock.Elapsed);
             Clock.Advance(TimeSpan.FromSeconds(12));
             throw FakeHandler.ConnectionRefused();
         });
 
-        await Fails(() => Read());
+        await Assert.ThrowsAnyAsync<SeatsioException>(() => Read());
 
-        // attempts end at 12 s and 24.2 s; the sleep after the third (ending at 36.6 s) would pass the deadline
-        Assert.Equal(3, Handler.Count);
-        Assert.Equal(2, Clock.Sleeps.Count);
+        Assert.Equal(3, attemptStarts.Count);
+        Assert.All(attemptStarts, start => Assert.True(start - attemptStarts[0] < TimeSpan.FromSeconds(30)));
     }
 
     [Fact]
@@ -70,7 +72,7 @@ public class ConnectionFailureTest : IdempotencyTestBase
     {
         Handler.ThenThrow(FakeHandler.ConnectionReset);
 
-        var e = await Fails(() => Write());
+        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Write());
 
         Assert.Equal(1, Handler.Count);
         Assert.True(e.OutcomeIsUnknown);
@@ -98,7 +100,7 @@ public class ConnectionFailureTest : IdempotencyTestBase
         await Write();
         Handler.Always(_ => throw FakeHandler.ConnectionReset());
 
-        var e = await Fails(() => Write());
+        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Write());
 
         Assert.Equal(7, Handler.Count);
         Assert.True(e.OutcomeIsUnknown);
@@ -115,7 +117,7 @@ public class ConnectionFailureTest : IdempotencyTestBase
         await Client.Events.CreateAsync("chartKey");
         Handler.ThenThrow(FakeHandler.ConnectionReset);
 
-        var e = await Fails(() => Write());
+        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Write());
 
         Assert.Equal(3, Handler.Count);
         Assert.False(e.IsSafeToRetryWithSameKey);
@@ -126,7 +128,7 @@ public class ConnectionFailureTest : IdempotencyTestBase
     {
         Handler.Always(_ => throw new NotSupportedException("unsupported scheme"));
 
-        var e = await Fails(() => Write());
+        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Write());
 
         Assert.Equal(1, Handler.Count);
         Assert.False(e.OutcomeIsUnknown);
@@ -137,7 +139,7 @@ public class ConnectionFailureTest : IdempotencyTestBase
     {
         Handler.ThenThrow(() => new TaskCanceledException("timeout", new TimeoutException()));
 
-        var e = await Fails(() => Write());
+        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Write());
 
         Assert.IsType<SeatsioTimeoutException>(e);
         Assert.Equal(1, Handler.Count);

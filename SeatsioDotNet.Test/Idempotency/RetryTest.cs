@@ -14,8 +14,8 @@ public class RetryTest : IdempotencyTestBase
     {
         Handler.Always(_ => FakeHandler.Json(HttpStatusCode.TooManyRequests, FakeHandler.Errors("RATE_LIMIT_EXCEEDED")));
 
-        Assert.IsType<RateLimitExceededException>(await Fails(() => Read()));
-        Assert.IsType<RateLimitExceededException>(await Fails(() => Write()));
+        Assert.IsType<RateLimitExceededException>(await Assert.ThrowsAnyAsync<SeatsioException>(() => Read()));
+        Assert.IsType<RateLimitExceededException>(await Assert.ThrowsAnyAsync<SeatsioException>(() => Write()));
 
         Assert.Equal(12, Handler.Count);
         var expected = new[] { 200, 400, 800, 1600, 3200 }.Select(ms => TimeSpan.FromMilliseconds(ms));
@@ -40,7 +40,7 @@ public class RetryTest : IdempotencyTestBase
         Client.SetMaxRetries(0);
         Handler.Always(_ => FakeHandler.Json(HttpStatusCode.TooManyRequests, "{}"));
 
-        await Fails(() => Write(derived));
+        await Assert.ThrowsAnyAsync<SeatsioException>(() => Write(derived));
 
         Assert.Equal(1, Handler.Count);
     }
@@ -51,7 +51,7 @@ public class RetryTest : IdempotencyTestBase
         Client.WithIdempotencyKey(Guid.NewGuid()).SetMaxRetries(0);
         Handler.Always(_ => FakeHandler.Json(HttpStatusCode.TooManyRequests, "{}"));
 
-        await Fails(() => Write());
+        await Assert.ThrowsAnyAsync<SeatsioException>(() => Write());
 
         Assert.Equal(1, Handler.Count);
     }
@@ -83,7 +83,7 @@ public class RetryTest : IdempotencyTestBase
             throw new TaskCanceledException("cancelled", null, cancellation.Token);
         });
 
-        var e = await Fails(() => Client.Charts.CreateAsync(cancellationToken: cancellation.Token));
+        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Client.Charts.CreateAsync(cancellationToken: cancellation.Token));
 
         Assert.Equal(1, Handler.Count);
         Assert.IsType<SeatsioTimeoutException>(e);
@@ -112,7 +112,7 @@ public class RetryTest : IdempotencyTestBase
     {
         Handler.Then(HttpStatusCode.Conflict, FakeHandler.Errors("OTHER", "IDEMPOTENCY_KEY_IN_USE"));
 
-        var e = await Fails(() => Write());
+        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Write());
 
         Assert.Equal(1, Handler.Count);
         Assert.False(e.OutcomeIsUnknown);
@@ -123,7 +123,7 @@ public class RetryTest : IdempotencyTestBase
     {
         Handler.Then(_ => new HttpResponseMessageBuilder(HttpStatusCode.Conflict, FakeHandler.Errors("IDEMPOTENCY_KEY_IN_USE"), "text/plain").Build());
 
-        await Fails(() => Write());
+        await Assert.ThrowsAnyAsync<SeatsioException>(() => Write());
 
         Assert.Equal(1, Handler.Count);
     }
@@ -133,7 +133,7 @@ public class RetryTest : IdempotencyTestBase
     {
         Handler.Then(HttpStatusCode.InternalServerError, FakeHandler.Errors("BOOM"));
 
-        var e = await Fails(() => Write());
+        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Write());
 
         Assert.Equal(1, Handler.Count);
         Assert.True(e.OutcomeIsUnknown);
@@ -150,7 +150,7 @@ public class RetryTest : IdempotencyTestBase
             return response;
         });
 
-        var e = await Fails(() => Write());
+        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Write());
 
         Assert.Equal(6, Handler.Count);
         Assert.True(e.OutcomeIsUnknown);
@@ -165,7 +165,7 @@ public class RetryTest : IdempotencyTestBase
         Handler.Then(HttpStatusCode.Conflict, FakeHandler.Errors("IDEMPOTENCY_KEY_IN_USE"), r => Clock.Advance(TimeSpan.FromMinutes(5)))
             .Then(HttpStatusCode.OK);
 
-        var e = await Fails(() => Write());
+        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Write());
 
         Assert.Equal(1, Handler.Count);
         Assert.Empty(Clock.Sleeps);
@@ -183,7 +183,7 @@ public class RetryTest : IdempotencyTestBase
         };
         Handler.Always(_ => FakeHandler.Json(HttpStatusCode.TooManyRequests, "{}"));
 
-        var e = await Fails(() => Client.Charts.CreateAsync(cancellationToken: cts.Token));
+        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Client.Charts.CreateAsync(cancellationToken: cts.Token));
 
         Assert.IsType<RateLimitExceededException>(e);
         Assert.Equal(1, Handler.Count);

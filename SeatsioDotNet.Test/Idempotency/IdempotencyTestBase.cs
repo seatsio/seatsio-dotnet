@@ -20,18 +20,4 @@ public abstract class IdempotencyTestBase
     protected Task Write(SeatsioClient client = null) => (client ?? Client).Charts.CreateAsync();
 
     protected Task Read(SeatsioClient client = null) => (client ?? Client).Charts.RetrieveAsync("chartKey");
-
-    protected static async Task<SeatsioException> Fails(Func<Task> action)
-    {
-        try
-        {
-            await action();
-        }
-        catch (SeatsioException e)
-        {
-            return e;
-        }
-
-        throw new Exception("Expected a SeatsioException");
-    }
 }

@@ -3,13 +3,12 @@ using RestSharp;
 
 namespace SeatsioDotNet.Idempotency;
 
-/// <summary>The idempotency bookkeeping of one write call, across all its attempts.</summary>
 internal sealed class WriteCall
 {
-    private readonly IdempotencyState _state;
+    private readonly SharedIdempotencyState _state;
     private readonly long _ignoredCountAtStart;
 
-    public WriteCall(IdempotencyState state, string route, IdempotencyKeyWindow inheritedWindow)
+    public WriteCall(SharedIdempotencyState state, string route, IdempotencyKeyWindow inheritedWindow)
     {
         if (inheritedWindow != null && !inheritedWindow.IsOpen)
         {
@@ -30,8 +29,7 @@ internal sealed class WriteCall
 
     public bool RouteHonorsKeys => _state.HonorsKeys(Route);
 
-    /// <returns>whether the transport failure may be retried</returns>
-    public bool Failed(bool neverSent)
+    public bool MayRetryAfterTransportFailure(bool neverSent)
     {
         if (neverSent)
         {

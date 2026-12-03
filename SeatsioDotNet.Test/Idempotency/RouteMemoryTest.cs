@@ -5,7 +5,7 @@ namespace SeatsioDotNet.Test.Idempotency;
 
 public class RouteMemoryTest
 {
-    private readonly IdempotencyState _state = new(5, new FakeClock());
+    private readonly SharedIdempotencyState _state = new(5, new FakeClock());
 
     [Fact]
     public void UnknownRoutesDoNotHonorKeys()
@@ -47,7 +47,7 @@ public class RouteMemoryTest
     [Fact]
     public void EvictsTheLeastRecentlyUsedRoute()
     {
-        for (var i = 0; i < IdempotencyState.MaxRememberedRoutes; i++)
+        for (var i = 0; i < SharedIdempotencyState.MaxRememberedRoutes; i++)
         {
             _state.Remember("POST /" + i, IdempotencyKeyStatus.Executed, 0);
         }
@@ -55,19 +55,19 @@ public class RouteMemoryTest
         Assert.True(_state.HonorsKeys("POST /0"));
         _state.Remember("POST /new", IdempotencyKeyStatus.Executed, 0);
 
-        Assert.Equal(IdempotencyState.MaxRememberedRoutes, _state.RememberedRouteCount);
+        Assert.Equal(SharedIdempotencyState.MaxRememberedRoutes, _state.RememberedRouteCount);
         Assert.True(_state.HonorsKeys("POST /0"));
         Assert.False(_state.HonorsKeys("POST /1"));
         Assert.True(_state.HonorsKeys("POST /new"));
     }
 
     [Theory]
-    [InlineData(" Executed ", IdempotencyKeyStatus.Executed)]
-    [InlineData("IN-USE", IdempotencyKeyStatus.InUse)]
+    [InlineData(" Executed ", "Executed")]
+    [InlineData("IN-USE", "InUse")]
     [InlineData("something", null)]
     [InlineData(null, null)]
-    public void ParsesStatuses(string value, IdempotencyKeyStatus? expected)
+    public void ParsesStatuses(string value, string expected)
     {
-        Assert.Equal(expected, IdempotencyKeyStatusParser.Parse(value));
+        Assert.Equal(expected, IdempotencyKeyStatusParser.Parse(value)?.ToString());
     }
 }

@@ -17,7 +17,7 @@ public class RouteKeyTest : IdempotencyTestBase
         Assert.Equal(3, Handler.Count);
 
         Handler.ThenThrow(FakeHandler.ConnectionReset);
-        var e = await Fails(() => Client.Charts.UpdateAsync("def", "name"));
+        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Client.Charts.UpdateAsync("def", "name"));
         Assert.Equal(4, Handler.Count);
         Assert.False(e.IsSafeToRetryWithSameKey);
     }
@@ -29,7 +29,7 @@ public class RouteKeyTest : IdempotencyTestBase
         await Client.Events.CreateAsync("chartKey");
         Handler.ThenThrow(FakeHandler.ConnectionReset);
 
-        await Fails(() => Write());
+        await Assert.ThrowsAnyAsync<SeatsioException>(() => Write());
 
         Assert.Equal(2, Handler.Count);
     }

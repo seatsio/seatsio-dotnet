@@ -12,7 +12,7 @@ public class ErrorResponseTest : IdempotencyTestBase
     {
         Client.SetMaxRetries(0);
         Handler.Then(_ => new HttpResponseMessageBuilder(status, body, contentType).Build());
-        return await Fails(() => Read());
+        return await Assert.ThrowsAnyAsync<SeatsioException>(() => Read());
     }
 
     [Fact]
@@ -25,7 +25,7 @@ public class ErrorResponseTest : IdempotencyTestBase
             Content = FakeHandler.Errors(ResponseInspection.KeyInUse)
         };
 
-        Assert.Same(ResponseInspection.Parse(response), ResponseInspection.Parse(response));
+        Assert.Same(ResponseInspection.ParseOrNull(response), ResponseInspection.ParseOrNull(response));
         Assert.True(ResponseInspection.IsKeyInUse(response));
     }
 

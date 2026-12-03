@@ -16,8 +16,7 @@ internal static class ResponseInspection
 
     public sealed record ParsedBody(List<SeatsioApiError> Errors, string RequestId);
 
-    /// <returns>the parsed error body, or null when the response is not JSON or cannot be parsed</returns>
-    public static ParsedBody Parse(RestResponse response)
+    public static ParsedBody ParseOrNull(RestResponse response)
     {
         return ParsedBodies.GetValue(response, r => new StrongBox<ParsedBody>(ParseBody(r))).Value;
     }
@@ -48,7 +47,7 @@ internal static class ResponseInspection
 
     public static bool IsKeyInUse(RestResponse response)
     {
-        return (int) response.StatusCode == 409 && Parse(response)?.Errors?[0].Code == KeyInUse;
+        return (int) response.StatusCode == 409 && ParseOrNull(response)?.Errors?[0].Code == KeyInUse;
     }
 
     public static bool IsRetryable(RestResponse response)

@@ -2,11 +2,7 @@ using System.Collections.Generic;
 
 namespace SeatsioDotNet.Idempotency;
 
-/// <summary>
-/// State shared by a client and every client derived from it: which routes have shown that they honor
-/// idempotency keys, how many "ignored" answers were seen, the clock and the maximum number of retries.
-/// </summary>
-internal sealed class IdempotencyState
+internal sealed class SharedIdempotencyState
 {
     public const int MaxRememberedRoutes = 1000;
 
@@ -16,7 +12,7 @@ internal sealed class IdempotencyState
     private long _ignoredCount;
     private volatile int _maxRetries;
 
-    public IdempotencyState(int maxRetries, IRetryClock clock)
+    public SharedIdempotencyState(int maxRetries, IRetryClock clock)
     {
         _maxRetries = maxRetries;
         Clock = clock;

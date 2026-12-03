@@ -23,10 +23,10 @@ public class ConcurrencyTest : IdempotencyTestBase
     {
         Handler.Always(_ => Answer("executed"));
 
-        await UpdateChartsConcurrently(IdempotencyState.MaxRememberedRoutes + 100);
+        await UpdateChartsConcurrently(SharedIdempotencyState.MaxRememberedRoutes + 100);
 
-        Assert.Equal(IdempotencyState.MaxRememberedRoutes, Client.IdempotencyState.RememberedRouteCount);
-        Assert.Equal(0, Client.IdempotencyState.IgnoredCount);
+        Assert.Equal(SharedIdempotencyState.MaxRememberedRoutes, Client.SharedIdempotencyState.RememberedRouteCount);
+        Assert.Equal(0, Client.SharedIdempotencyState.IgnoredCount);
     }
 
     [Fact]
@@ -36,7 +36,7 @@ public class ConcurrencyTest : IdempotencyTestBase
 
         await UpdateChartsConcurrently(100);
 
-        Assert.Equal(10, Client.IdempotencyState.IgnoredCount);
+        Assert.Equal(10, Client.SharedIdempotencyState.IgnoredCount);
     }
 
     private Task UpdateChartsConcurrently(int count)

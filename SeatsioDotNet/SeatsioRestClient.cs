@@ -28,6 +28,7 @@ public class SeatsioRestClient : RestClient, IRestClient
 
     private readonly RestClientOptions _options;
     private readonly HttpClient _httpClient;
+    private readonly RestClient _readClient;
     private readonly RestClient _writeClient;
     private readonly Guid? _idempotencyKey;
     private readonly IdempotencyKeyWindow _inheritedWindow;
@@ -45,7 +46,10 @@ public class SeatsioRestClient : RestClient, IRestClient
     {
         _options = restClientOptions;
         _httpClient = httpClient;
-        _writeClient = new RestClient(httpClient, WriteOptions(restClientOptions), configureSerialization: ConfigureSerialization);
+        _readClient = new RestClient(httpClient, InnerClientOptions(restClientOptions, restClientOptions.RedirectOptions),
+            configureSerialization: ConfigureSerialization);
+        _writeClient = new RestClient(httpClient, InnerClientOptions(restClientOptions, new RedirectOptions { FollowRedirects = false }),
+            configureSerialization: ConfigureSerialization);
         State = state;
         _idempotencyKey = idempotencyKey;
         _inheritedWindow = inheritedWindow;
@@ -78,16 +82,27 @@ public class SeatsioRestClient : RestClient, IRestClient
 
     async Task<RestResponse> IRestClient.ExecuteAsync(RestRequest request, CancellationToken cancellationToken)
     {
+        var response = await ExecuteWithRetriesAsync(request, cancellationToken);
+        if (Options.ThrowOnAnyError && Failures.TryGetValue(request, out var failure))
+        {
+            throw failure;
+        }
+
+        return response;
+    }
+
+    private async Task<RestResponse> ExecuteWithRetriesAsync(RestRequest request, CancellationToken cancellationToken)
+    {
         Failures.Remove(request);
         var call = IsWrite(request.Method) ? PrepareWrite(request) : null;
+        var innerClient = call != null ? _writeClient : _readClient;
+        AddMissingDefaultParameters(request, innerClient);
         var key = call != null ? (Guid?) Guid.Parse(request.Parameters.TryFind(IdempotencyKeyHeader)!.Value!.ToString()!) : null;
         var start = State.Clock.Elapsed;
 
         for (var retryCount = 0;; retryCount++)
         {
-            var response = call != null
-                ? await _writeClient.ExecuteAsync(request, cancellationToken)
-                : await ExecuteOnceAsync(request, cancellationToken);
+            var response = await innerClient.ExecuteAsync(request, cancellationToken);
 
             if ((int) response.StatusCode == 0)
             {
@@ -144,21 +159,19 @@ public class SeatsioRestClient : RestClient, IRestClient
         return ((IRestClient) this).ExecuteAsync(request, cancellationToken);
     }
 
-    private Task<RestResponse> ExecuteOnceAsync(RestRequest request, CancellationToken cancellationToken)
-    {
-        return base.ExecuteAsync(request, cancellationToken);
-    }
-
     private WriteCall PrepareWrite(RestRequest request)
     {
         var call = new WriteCall(State, Route(request), _inheritedWindow);
         request.AddOrUpdateHeader(IdempotencyKeyHeader, (_idempotencyKey ?? Guid.NewGuid()).ToString());
-        foreach (var parameter in DefaultParametersMissingFrom(request.Parameters, _writeClient.DefaultParameters))
+        return call;
+    }
+
+    private void AddMissingDefaultParameters(RestRequest request, RestClient innerClient)
+    {
+        foreach (var parameter in DefaultParametersMissingFrom(request.Parameters, innerClient.DefaultParameters))
         {
             request.AddParameter(parameter);
         }
-
-        return call;
     }
 
     private IEnumerable<Parameter> DefaultParametersMissingFrom(params ParametersCollection[] collections)
@@ -267,27 +280,37 @@ public class SeatsioRestClient : RestClient, IRestClient
     internal static bool RejectedBeforeSending(Exception exception) =>
         exception is NotSupportedException or UriFormatException or ArgumentException;
 
-    private static RestClientOptions WriteOptions(RestClientOptions options)
+    internal static RestClientOptions InnerClientOptions(RestClientOptions options, RedirectOptions redirectOptions)
     {
         return new RestClientOptions(options.BaseUrl!)
         {
             AllowMultipleDefaultParametersWithSameName = options.AllowMultipleDefaultParametersWithSameName,
             Authenticator = options.Authenticator,
+            AutomaticDecompression = options.AutomaticDecompression,
             BaseHost = options.BaseHost,
             CachePolicy = options.CachePolicy,
             CalculateResponseStatus = options.CalculateResponseStatus,
+            ClientCertificates = options.ClientCertificates,
+            ConfigureMessageHandler = options.ConfigureMessageHandler,
+            CookieContainer = options.CookieContainer,
+            Credentials = options.Credentials,
             DisableCharset = options.DisableCharset,
             Encode = options.Encode,
             EncodeQuery = options.EncodeQuery,
             Encoding = options.Encoding,
+            Expect100Continue = options.Expect100Continue,
             FailOnDeserializationError = options.FailOnDeserializationError,
             Interceptors = options.Interceptors,
+            PreAuthenticate = options.PreAuthenticate,
+            Proxy = options.Proxy,
+            RemoteCertificateValidationCallback = options.RemoteCertificateValidationCallback,
             SetErrorExceptionOnUnsuccessfulStatusCode = options.SetErrorExceptionOnUnsuccessfulStatusCode,
-            ThrowOnAnyError = options.ThrowOnAnyError,
+            ThrowOnAnyError = false,
             ThrowOnDeserializationError = options.ThrowOnDeserializationError,
             Timeout = options.Timeout,
+            UseDefaultCredentials = options.UseDefaultCredentials,
             UserAgent = options.UserAgent,
-            RedirectOptions = new RedirectOptions { FollowRedirects = false }
+            RedirectOptions = redirectOptions
         };
     }
 

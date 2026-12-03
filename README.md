@@ -288,14 +288,21 @@ You can pass in a custom `HttpClient` (e.g. one that was created by a `IHttpClie
 
 ```csharp
 services.AddHttpClient("seatsio")
-    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+    {
+        AllowAutoRedirect = false,
+        ConnectTimeout = TimeSpan.FromSeconds(5)
+    });
 
 var httpClient = factory.CreateClient("seatsio");
 new SeatsioClient(Region.EU(), "<secret key>", httpClient);
 ```
 
-Retries and idempotency keys work the same with a custom `HttpClient`. Its handler must not follow redirects automatically (`AllowAutoRedirect = false`, which is not the .NET default): the client follows redirects itself for reads, and must not follow them for writes. A write that the handler redirected anyway fails with a `SeatsioException` whose `OutcomeIsUnknown` is `true`.
+The client sends idempotency keys and retries requests with a custom `HttpClient` too, provided its handler is set up as above:
 
-`SeatsioMessageHandler` is obsolete: it no longer retries, and ignores its `maxRetries` argument. Use `SetMaxRetries` instead.
+- It must not follow redirects automatically (`AllowAutoRedirect = false`, which is not the .NET default): the client follows redirects itself for reads, and must not follow them for writes. A write that the handler redirected anyway fails with a `SeatsioException` whose `OutcomeIsUnknown` is `true`.
+- It needs a `ConnectTimeout` shorter than the 10-second request timeout (the .NET default is infinite). Without one, a connection attempt that hangs ends as a request timeout: the client can't tell that the request never reached the server, so it doesn't retry it, and reports a write as `OutcomeIsUnknown`.
+
+`SeatsioMessageHandler` is obsolete: it no longer retries, and ignores its `maxRetries` argument. Use `SetMaxRetries` instead. It also has no connect timeout, so use a `SocketsHttpHandler` set up as above.
 
 If you add your own retry logic on top, turn the built-in retries off with `SetMaxRetries(0)`, or the two multiply. There's an example in [CustomHttpClientTest.cs](SeatsioDotNet.Test/CustomHttpClientTest.cs).

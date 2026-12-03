@@ -1,10 +1,15 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Net.Http.Headers;
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using RestSharp;
+using RestSharp.Authenticators;
 using RestSharp.Interceptors;
 using SeatsioDotNet.Idempotency;
 using Xunit;
@@ -195,6 +200,119 @@ public class RequestsBypassTest : IdempotencyTestBase
         await restClient.ExecuteAsync(new RestRequest("/charts", Method.Post));
 
         Assert.Equal(1, interceptor.Count);
+    }
+
+    [Theory]
+    [InlineData(Method.Put)]
+    [InlineData(Method.Patch)]
+    [InlineData(Method.Delete)]
+    public async Task EveryMethodOtherThanAReadIsAWrite(Method method)
+    {
+        Handler.Then(HttpStatusCode.Found, null, r => r.Headers.Location = new Uri(BaseUrl + "/elsewhere"));
+
+        var response = await NewRestClient(new RestClientOptions(BaseUrl)).ExecuteAsync(new RestRequest("/charts", method));
+
+        Assert.NotNull(Handler.Requests.Single().IdempotencyKey);
+        Assert.True(SeatsioRestClient.TryGetFailure(response, out var failure));
+        Assert.True(failure.OutcomeIsUnknown);
+    }
+
+    [Fact]
+    public async Task DeletesOfTheSdkAreWrites()
+    {
+        Handler.Then(HttpStatusCode.Found, null, r => r.Headers.Location = new Uri(BaseUrl + "/elsewhere"));
+
+        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Client.Events.DeleteAsync("eventKey"));
+
+        Assert.NotNull(Handler.Requests.Single().IdempotencyKey);
+        Assert.True(e.OutcomeIsUnknown);
+    }
+
+    [Theory]
+    [InlineData(Method.Get)]
+    [InlineData(Method.Post)]
+    public async Task ThrowOnAnyErrorDoesNotStopTheRetries(Method method)
+    {
+        Handler.Then(HttpStatusCode.TooManyRequests).Then(HttpStatusCode.OK);
+
+        var response = await NewRestClient(new RestClientOptions(BaseUrl) { ThrowOnAnyError = true })
+            .ExecuteAsync(new RestRequest("/charts", method));
+
+        Assert.Equal(2, Handler.Count);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task ThrowOnAnyErrorThrowsTheSeatsioExceptionOnceTheRetriesFail()
+    {
+        Handler.Always(_ => FakeHandler.Json(HttpStatusCode.TooManyRequests, "{}"));
+        var restClient = NewRestClient(new RestClientOptions(BaseUrl) { ThrowOnAnyError = true });
+
+        var e = await Assert.ThrowsAsync<RateLimitExceededException>(() => restClient.ExecuteAsync(new RestRequest("/charts", Method.Post)));
+
+        Assert.Equal(SeatsioRestClient.DefaultMaxRetries + 1, Handler.Count);
+        Assert.NotNull(e.IdempotencyKey);
+    }
+
+    private static readonly string[] OptionsNotCopiedToTheInnerClients =
+    {
+        nameof(RestClientOptions.RedirectOptions), nameof(RestClientOptions.FollowRedirects),
+        nameof(RestClientOptions.MaxRedirects), nameof(RestClientOptions.ThrowOnAnyError)
+    };
+
+    [Fact]
+    public void TheInnerClientsGetEveryOptionOfTheClientExceptRedirectsAndThrowOnAnyError()
+    {
+        var options = new RestClientOptions(BaseUrl)
+        {
+            AllowMultipleDefaultParametersWithSameName = true,
+            Authenticator = new HttpBasicAuthenticator("user", "password"),
+            AutomaticDecompression = DecompressionMethods.Deflate,
+            BaseHost = "host",
+            CachePolicy = new CacheControlHeaderValue { NoCache = true },
+            CalculateResponseStatus = _ => ResponseStatus.Completed,
+            ClientCertificates = new X509CertificateCollection(),
+            ConfigureMessageHandler = handler => handler,
+            CookieContainer = new CookieContainer(),
+            Credentials = new NetworkCredential("user", "password"),
+            DisableCharset = true,
+            Encode = value => value,
+            EncodeQuery = (value, _) => value,
+            Encoding = Encoding.Latin1,
+            Expect100Continue = true,
+            FailOnDeserializationError = false,
+            Interceptors = new List<Interceptor> { new CountingInterceptor() },
+            PreAuthenticate = true,
+            Proxy = new WebProxy(),
+            RemoteCertificateValidationCallback = (_, _, _, _) => true,
+            SetErrorExceptionOnUnsuccessfulStatusCode = false,
+            ThrowOnAnyError = true,
+            ThrowOnDeserializationError = true,
+            Timeout = TimeSpan.FromSeconds(3),
+            UseDefaultCredentials = true,
+            UserAgent = "agent"
+        };
+        var redirectOptions = new RedirectOptions { FollowRedirects = false };
+
+        var copy = SeatsioRestClient.InnerClientOptions(options, redirectOptions);
+
+        var defaults = new RestClientOptions();
+        foreach (var property in typeof(RestClientOptions).GetProperties()
+                     .Where(p => p.CanWrite && !OptionsNotCopiedToTheInnerClients.Contains(p.Name)))
+        {
+            Assert.True(!Equals(property.GetValue(defaults), property.GetValue(options)),
+                $"Give {property.Name} a value other than its default in this test");
+            Assert.Equal(property.GetValue(options), property.GetValue(copy));
+        }
+
+        Assert.Same(redirectOptions, copy.RedirectOptions);
+        Assert.False(copy.ThrowOnAnyError);
+    }
+
+    private SeatsioRestClient NewRestClient(RestClientOptions options)
+    {
+        return new SeatsioRestClient(options, new HttpClient(Handler),
+            new SharedIdempotencyState(SeatsioRestClient.DefaultMaxRetries, Clock), null, null);
     }
 
     private sealed class CountingInterceptor : Interceptor

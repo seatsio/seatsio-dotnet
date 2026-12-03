@@ -1,5 +1,7 @@
 using System.Net;
 using System.Threading.Tasks;
+using RestSharp;
+using SeatsioDotNet.Idempotency;
 using Xunit;
 
 namespace SeatsioDotNet.Test.Idempotency;
@@ -11,6 +13,20 @@ public class ErrorResponseTest : IdempotencyTestBase
         Client.SetMaxRetries(0);
         Handler.Then(_ => new HttpResponseMessageBuilder(status, body, contentType).Build());
         return await Fails(() => Read());
+    }
+
+    [Fact]
+    public void TheErrorBodyOfAResponseIsParsedOnce()
+    {
+        var response = new RestResponse(new RestRequest())
+        {
+            StatusCode = HttpStatusCode.Conflict,
+            ContentType = "application/json",
+            Content = FakeHandler.Errors(ResponseInspection.KeyInUse)
+        };
+
+        Assert.Same(ResponseInspection.Parse(response), ResponseInspection.Parse(response));
+        Assert.True(ResponseInspection.IsKeyInUse(response));
     }
 
     [Fact]

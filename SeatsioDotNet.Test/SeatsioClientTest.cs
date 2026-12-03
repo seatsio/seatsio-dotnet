@@ -38,7 +38,7 @@ public class SeatsioClientTest
         Client = CreateSeatsioClient(User.SecretKey);
     }
 
-    private TestCompany CreateTestCompany()
+    private TestCompany CreateTestCompany(object parameters = null)
     {
         var options = new RestClientOptions(BaseUrl)
         {
@@ -46,7 +46,17 @@ public class SeatsioClientTest
         };
         var restClient = new RestClient(options);
         var request = new RestRequest("/system/private/create-test-company", Method.Post);
+        if (parameters != null)
+        {
+            request.AddJsonBody(parameters);
+        }
+
         return RestUtil.AssertOk(restClient.Execute<TestCompany>(request));
+    }
+
+    protected User CreateTestCompanyWithIdempotencyEnabled()
+    {
+        return CreateTestCompany(new { idempotencyEnabled = true }).admin;
     }
 
     protected static string RandomEmail()

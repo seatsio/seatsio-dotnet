@@ -45,6 +45,17 @@ public class RetryTest : IdempotencyTestBase
         Assert.Equal(1, Handler.Count);
     }
 
+    [Fact]
+    public async Task MaxRetriesSetOnADerivedClientAlsoApplyToItsParent()
+    {
+        Client.WithIdempotencyKey(Guid.NewGuid()).SetMaxRetries(0);
+        Handler.Always(_ => FakeHandler.Json(HttpStatusCode.TooManyRequests, "{}"));
+
+        await Fails(() => Write());
+
+        Assert.Equal(1, Handler.Count);
+    }
+
     [Theory]
     [InlineData("3", 3000)]
     [InlineData(" 2 ", 2000)]

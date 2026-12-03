@@ -26,6 +26,7 @@ public class SeatsioRestClient : RestClient, IRestClient
     private static readonly TimeSpan NeverSentRetryWindow = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(5); // shorter than the 10 s request timeout, so it fires first
     private static readonly ConditionalWeakTable<RestRequest, SeatsioException> Failures = new();
+    internal static readonly JsonSerializerOptions SharedJsonSerializerOptions = SeatsioJsonSerializerOptions();
 
     private readonly RestClientOptions _options;
     private readonly HttpClient _httpClient;
@@ -297,7 +298,7 @@ public class SeatsioRestClient : RestClient, IRestClient
 
     private static void ConfigureSerialization(SerializerConfig config)
     {
-        config.UseSerializer(() => new SystemTextJsonSerializer(SeatsioJsonSerializerOptions()));
+        config.UseSerializer(() => new SystemTextJsonSerializer(SharedJsonSerializerOptions));
     }
 
     internal static HttpClient CreateHttpClient() => CreateHttpClient(ConnectTimeout, ConnectSocketAsync);

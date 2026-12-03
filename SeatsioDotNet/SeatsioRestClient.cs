@@ -57,7 +57,10 @@ public class SeatsioRestClient : RestClient, IRestClient
         var derived = new SeatsioRestClient(_options, _httpClient, State, idempotencyKey, inheritedWindow);
         foreach (var parameter in DefaultParameters)
         {
-            derived.DefaultParameters.AddParameter(parameter);
+            if (derived.DefaultParameters.TryFind(parameter.Name!) == null)
+            {
+                derived.DefaultParameters.AddParameter(parameter);
+            }
         }
 
         return derived;
@@ -132,6 +135,12 @@ public class SeatsioRestClient : RestClient, IRestClient
         }
     }
 
+    /// <summary>Runs <paramref name="request"/> through the retry loop, also when called on this class directly.</summary>
+    public new Task<RestResponse> ExecuteAsync(RestRequest request, CancellationToken cancellationToken = default)
+    {
+        return ((IRestClient) this).ExecuteAsync(request, cancellationToken);
+    }
+
     private Task<RestResponse> ExecuteOnceAsync(RestRequest request, CancellationToken cancellationToken)
     {
         return base.ExecuteAsync(request, cancellationToken);
@@ -143,7 +152,7 @@ public class SeatsioRestClient : RestClient, IRestClient
         request.AddOrUpdateHeader(IdempotencyKeyHeader, (_idempotencyKey ?? Guid.NewGuid()).ToString());
         foreach (var parameter in DefaultParameters)
         {
-            if (request.Parameters.TryFind(parameter.Name!) == null)
+            if (request.Parameters.TryFind(parameter.Name!) == null && _writeClient.DefaultParameters.TryFind(parameter.Name!) == null)
             {
                 request.AddParameter(parameter);
             }
@@ -190,7 +199,7 @@ public class SeatsioRestClient : RestClient, IRestClient
 
     internal static bool IsWrite(Method method) => method is not (Method.Get or Method.Head or Method.Options);
 
-    private string Route(RestRequest request)
+    internal string Route(RestRequest request)
     {
         string path;
         try
@@ -219,15 +228,11 @@ public class SeatsioRestClient : RestClient, IRestClient
 
     /// <summary>
     /// Whether the request provably did not leave the client: it failed while resolving the host, connecting or
-    /// negotiating TLS, or before any HTTP exchange started.
+    /// negotiating TLS, or HttpClient rejected it before sending (unsupported scheme, invalid URI). Any other
+    /// failure may have happened after the request was sent.
     /// </summary>
     internal static bool NeverSent(Exception exception)
     {
-        if (exception == null)
-        {
-            return false;
-        }
-
         for (var e = exception; e != null; e = e.InnerException)
         {
             switch (e)
@@ -235,13 +240,14 @@ public class SeatsioRestClient : RestClient, IRestClient
                 case HttpRequestException httpRequestException:
                     return httpRequestException.HttpRequestError is HttpRequestError.NameResolutionError
                         or HttpRequestError.ConnectionError or HttpRequestError.SecureConnectionError;
-                case OperationCanceledException:
-                case IOException:
-                    return false;
+                case NotSupportedException:
+                case UriFormatException:
+                case ArgumentException:
+                    return e == exception;
             }
         }
 
-        return true;
+        return false;
     }
 
     private static RestClientOptions WriteOptions(RestClientOptions options)

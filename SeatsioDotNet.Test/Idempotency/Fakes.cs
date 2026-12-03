@@ -52,7 +52,8 @@ internal sealed class FakeClock : IRetryClock
     public long Jitter(long maxInclusive) => JitterFunction(maxInclusive);
 }
 
-internal sealed record RecordedRequest(HttpMethod Method, Uri Uri, string IdempotencyKey, string WorkspaceKey, string ClientLib);
+internal sealed record RecordedRequest(HttpMethod Method, Uri Uri, string IdempotencyKey, string WorkspaceKey, string ClientLib,
+    Dictionary<string, string[]> Headers);
 
 internal sealed class FakeHandler : HttpMessageHandler
 {
@@ -113,7 +114,8 @@ internal sealed class FakeHandler : HttpMessageHandler
         lock (_lock)
         {
             Requests.Add(new RecordedRequest(request.Method, request.RequestUri, Header(request, "Idempotency-Key"),
-                Header(request, "X-Workspace-Key"), Header(request, "X-Client-Lib")));
+                Header(request, "X-Workspace-Key"), Header(request, "X-Client-Lib"),
+                request.Headers.ToDictionary(h => h.Key, h => h.Value.ToArray(), StringComparer.OrdinalIgnoreCase)));
             answer = _answers.Count > 0 ? _answers.Dequeue() : _last;
         }
 

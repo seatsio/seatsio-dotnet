@@ -1,5 +1,6 @@
 using System;
 using System.Net;
+using System.Net.Http;
 using System.Threading.Tasks;
 using Xunit;
 
@@ -144,5 +145,34 @@ public class RealSocketConnectionFailureTest
         Assert.Single(clock.Sleeps);
         Assert.False(e.OutcomeIsUnknown);
         Assert.True(e.IsSafeToRetryWithSameKey);
+    }
+}
+
+public class NeverSentClassificationTest
+{
+    [Theory]
+    [InlineData(HttpRequestError.ConnectionError, true)]
+    [InlineData(HttpRequestError.NameResolutionError, true)]
+    [InlineData(HttpRequestError.SecureConnectionError, true)]
+    [InlineData(HttpRequestError.ResponseEnded, false)]
+    [InlineData(HttpRequestError.Unknown, false)]
+    public void ClassifiesHttpRequestErrors(HttpRequestError error, bool neverSent)
+    {
+        Assert.Equal(neverSent, SeatsioRestClient.NeverSent(new HttpRequestException(error, "x")));
+    }
+
+    [Fact]
+    public void RequestsRejectedBeforeSendingWereNeverSent()
+    {
+        Assert.True(SeatsioRestClient.NeverSent(new NotSupportedException("scheme")));
+    }
+
+    [Fact]
+    public void UnknownFailuresAndTimeoutsMayHaveBeenSent()
+    {
+        Assert.False(SeatsioRestClient.NeverSent(new InvalidOperationException()));
+        Assert.False(SeatsioRestClient.NeverSent(new TaskCanceledException()));
+        Assert.False(SeatsioRestClient.NeverSent(new System.IO.IOException()));
+        Assert.False(SeatsioRestClient.NeverSent(null));
     }
 }

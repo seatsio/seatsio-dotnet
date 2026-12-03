@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 using System.Net;
 using System.Threading.Tasks;
+using RestSharp;
 using Xunit;
 
 namespace SeatsioDotNet.Test.Idempotency;
@@ -91,5 +92,45 @@ public class RequestsTest : IdempotencyTestBase
         await Read();
 
         Assert.Equal("/elsewhere", Handler.Requests[1].Uri.AbsolutePath);
+    }
+}
+
+public class RequestsBypassTest : IdempotencyTestBase
+{
+    [Fact]
+    public async Task NonGenericCallsGoThroughTheRetryLoopToo()
+    {
+        Handler.Then(HttpStatusCode.TooManyRequests).Then(HttpStatusCode.OK, "a,b");
+
+        await Client.EventReports.FlatListCsvAsync("eventKey");
+
+        Assert.Equal(2, Handler.Count);
+    }
+
+    [Fact]
+    public async Task WritesAndDerivedClientsSendEveryHeaderOnce()
+    {
+        await Write();
+        await Write(Client.WithIdempotencyKey(Guid.NewGuid()));
+        await Read(Client.WithIdempotencyKey(Guid.NewGuid()));
+
+        foreach (var request in Handler.Requests)
+        {
+            Assert.All(request.Headers, h => Assert.True(h.Value.Distinct().Count() == h.Value.Length, h.Key + ": " + string.Join(" | ", h.Value)));
+            Assert.True(request.Headers.ContainsKey("Authorization"));
+            Assert.Equal("workspace-key", request.WorkspaceKey);
+            Assert.Equal(".NET", request.ClientLib);
+        }
+    }
+
+    [Fact]
+    public void TheRouteExcludesTheQueryString()
+    {
+        var restClient = new SeatsioRestClient(new RestSharp.RestClientOptions(BaseUrl));
+        var request = new RestSharp.RestRequest("/events/{key}/actions/book", RestSharp.Method.Post)
+            .AddUrlSegment("key", "abc")
+            .AddQueryParameter("expand", "x");
+
+        Assert.Equal("POST /events/abc/actions/book", restClient.Route(request));
     }
 }

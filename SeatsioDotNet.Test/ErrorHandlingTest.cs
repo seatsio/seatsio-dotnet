@@ -35,7 +35,7 @@ public class ErrorHandlingTest : SeatsioClientTest
     public async Task WeirdError()
     {
         var e = await Assert.ThrowsAsync<SeatsioException>(() =>
-            new SeatsioClient("", null, "unknownProtocol://").SetMaxRetries(0).Events.RetrieveObjectInfoAsync("unexistingEvent", "unexistingObject"));
+            new SeatsioClient("", null, "unknownProtocol://").Events.RetrieveObjectInfoAsync("unexistingEvent", "unexistingObject"));
 
         Assert.StartsWith("Error while executing Get ", e.Message);
         Assert.False(e.OutcomeIsUnknown);

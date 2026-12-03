@@ -28,6 +28,8 @@ namespace SeatsioDotNet
 
         private readonly SeatsioRestClient RestClient;
 
+        internal IdempotencyState IdempotencyState => RestClient.State;
+
         static SeatsioClient()
         {
             ServicePointManager.SecurityProtocol = ServicePointManager.SecurityProtocol | SecurityProtocolType.Tls12;
@@ -138,13 +140,16 @@ namespace SeatsioDotNet
 
 /// <summary>
 /// Retries now happen in <see cref="SeatsioRestClient"/>, for every <see cref="HttpClient"/>. This handler no longer
-/// retries, so wrapping an <see cref="HttpClient"/> with it does not retry requests twice.
+/// retries and ignores <c>maxRetries</c>: use <see cref="SeatsioClient.SetMaxRetries"/> instead.
 /// </summary>
-[Obsolete("Retries are built into SeatsioClient, whatever HttpClient it uses. Use a plain HttpClient instead.")]
+[Obsolete("SeatsioMessageHandler no longer retries and ignores maxRetries. Retries are built into SeatsioClient, " +
+          "whatever HttpClient it uses: set their number with SeatsioClient.SetMaxRetries(n), and pass an HttpClient " +
+          "whose handler has AllowAutoRedirect = false.")]
 public class SeatsioMessageHandler : HttpClientHandler
 {
     public SeatsioMessageHandler(int maxRetries)
     {
+        AllowAutoRedirect = false;
     }
 }
 

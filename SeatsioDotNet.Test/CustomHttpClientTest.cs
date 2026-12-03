@@ -28,9 +28,9 @@ public class CustomHttpClientTest : SeatsioClientTest
         var workspace1 = await Client.Workspaces.CreateAsync("workspace1");
         var workspace2 = await Client.Workspaces.CreateAsync("workspace2");
 
-        using var httpClient = new HttpClient();
-        var workspace1Client = CreateSeatsioClient(workspace1.SecretKey, httpClient);
-        var workspace2Client = CreateSeatsioClient(workspace2.SecretKey, httpClient);
+        using var httpClient = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false });
+        var workspace1Client = CreateSeatsioClient(workspace1.SecretKey, httpClient).SetMaxRetries(0);
+        var workspace2Client = CreateSeatsioClient(workspace2.SecretKey, httpClient).SetMaxRetries(0);
 
         new SeatsioClient(Region.EU(), "<secret key>", httpClient);
 

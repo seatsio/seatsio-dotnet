@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
 using System.Runtime.CompilerServices;
@@ -98,7 +99,7 @@ public class SeatsioRestClient : RestClient, IRestClient
                 var neverSent = NeverSent(response.ErrorException);
                 if (!cancellationToken.IsCancellationRequested)
                 {
-                    var mayRetry = call?.Failed(neverSent) ?? neverSent;
+                    var mayRetry = (call?.Failed(neverSent) ?? neverSent) && !RejectedBeforeSending(response.ErrorException);
                     TimeSpan? deadline = neverSent ? start + NeverSentRetryWindow : null;
                     if (mayRetry && await WaitBeforeRetry(retryCount, call, deadline, TimeSpan.Zero, cancellationToken))
                     {
@@ -114,6 +115,14 @@ public class SeatsioRestClient : RestClient, IRestClient
                     request.Method + " " + DescribeUrl(request), response.ErrorException,
                     response.ErrorException is OperationCanceledException, neverSent, key,
                     call?.RouteHonorsKeys ?? false, call?.MayHaveRun ?? false, call?.Window));
+                return response;
+            }
+
+            if (call != null && WasRedirected(request, response))
+            {
+                call.Redirected();
+                Failures.AddOrUpdate(request, SeatsioException.FromRedirectedWrite(
+                    request.Method + " " + DescribeUrl(request), response.ResponseUri, key, call.Window));
                 return response;
             }
 
@@ -214,6 +223,23 @@ public class SeatsioRestClient : RestClient, IRestClient
         return request.Method.ToString().ToUpperInvariant() + " " + path;
     }
 
+    private bool WasRedirected(RestRequest request, RestResponse response)
+    {
+        if (response.ResponseUri == null)
+        {
+            return false;
+        }
+
+        try
+        {
+            return this.BuildUri(request) != response.ResponseUri;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
     private string DescribeUrl(RestRequest request)
     {
         try
@@ -226,38 +252,46 @@ public class SeatsioRestClient : RestClient, IRestClient
         }
     }
 
-    /// <summary>
-    /// Whether the request provably did not leave the client: it failed while resolving the host, connecting or
-    /// negotiating TLS, or HttpClient rejected it before sending (unsupported scheme, invalid URI). Any other
-    /// failure may have happened after the request was sent.
-    /// </summary>
-    internal static bool NeverSent(Exception exception)
+    internal static bool NeverSent(Exception exception) => FailedToConnect(exception) || RejectedBeforeSending(exception);
+
+    internal static bool FailedToConnect(Exception exception)
     {
         for (var e = exception; e != null; e = e.InnerException)
         {
-            switch (e)
+            if (e is HttpRequestException httpRequestException)
             {
-                case HttpRequestException httpRequestException:
-                    return httpRequestException.HttpRequestError is HttpRequestError.NameResolutionError
-                        or HttpRequestError.ConnectionError or HttpRequestError.SecureConnectionError;
-                case NotSupportedException:
-                case UriFormatException:
-                case ArgumentException:
-                    return e == exception;
+                return httpRequestException.HttpRequestError is HttpRequestError.NameResolutionError
+                    or HttpRequestError.ConnectionError or HttpRequestError.SecureConnectionError;
             }
         }
 
         return false;
     }
 
+    internal static bool RejectedBeforeSending(Exception exception) =>
+        exception is NotSupportedException or UriFormatException or ArgumentException;
+
     private static RestClientOptions WriteOptions(RestClientOptions options)
     {
         return new RestClientOptions(options.BaseUrl!)
         {
+            AllowMultipleDefaultParametersWithSameName = options.AllowMultipleDefaultParametersWithSameName,
             Authenticator = options.Authenticator,
+            BaseHost = options.BaseHost,
+            CachePolicy = options.CachePolicy,
+            CalculateResponseStatus = options.CalculateResponseStatus,
+            DisableCharset = options.DisableCharset,
+            Encode = options.Encode,
+            EncodeQuery = options.EncodeQuery,
+            Encoding = options.Encoding,
+            FailOnDeserializationError = options.FailOnDeserializationError,
+            Interceptors = options.Interceptors,
+            SetErrorExceptionOnUnsuccessfulStatusCode = options.SetErrorExceptionOnUnsuccessfulStatusCode,
+            ThrowOnAnyError = options.ThrowOnAnyError,
+            ThrowOnDeserializationError = options.ThrowOnDeserializationError,
             Timeout = options.Timeout,
             UserAgent = options.UserAgent,
-            FollowRedirects = false
+            RedirectOptions = new RedirectOptions { FollowRedirects = false }
         };
     }
 
@@ -266,35 +300,37 @@ public class SeatsioRestClient : RestClient, IRestClient
         config.UseSerializer(() => new SystemTextJsonSerializer(SeatsioJsonSerializerOptions()));
     }
 
-    internal static HttpClient CreateHttpClient()
+    internal static HttpClient CreateHttpClient() => CreateHttpClient(ConnectTimeout, ConnectSocketAsync);
+
+    internal static HttpClient CreateHttpClient(TimeSpan connectTimeout,
+        Func<DnsEndPoint, CancellationToken, ValueTask<Stream>> connect)
     {
         var handler = new SocketsHttpHandler
         {
             // RestSharp follows redirects itself, and only for reads
             AllowAutoRedirect = false,
-            ConnectCallback = ConnectAsync
+            ConnectCallback = (context, cancellationToken) =>
+                ConnectWithTimeoutAsync(context.DnsEndPoint, connect, connectTimeout, cancellationToken)
         };
         return new HttpClient(handler);
     }
 
-    /// <summary>
-    /// Connects with a timeout that surfaces as a connection error rather than as a request timeout, so the
-    /// retry loop knows the request was never sent.
-    /// </summary>
-    private static async ValueTask<Stream> ConnectAsync(SocketsHttpConnectionContext context, CancellationToken cancellationToken)
+    private static async ValueTask<Stream> ConnectWithTimeoutAsync(DnsEndPoint endPoint,
+        Func<DnsEndPoint, CancellationToken, ValueTask<Stream>> connect, TimeSpan connectTimeout,
+        CancellationToken cancellationToken)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(connectTimeout);
+        return await connect(endPoint, timeout.Token);
+    }
+
+    private static async ValueTask<Stream> ConnectSocketAsync(DnsEndPoint endPoint, CancellationToken cancellationToken)
     {
         var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(ConnectTimeout);
         try
         {
-            await socket.ConnectAsync(context.DnsEndPoint, timeout.Token);
+            await socket.ConnectAsync(endPoint, cancellationToken);
             return new NetworkStream(socket, ownsSocket: true);
-        }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-        {
-            socket.Dispose();
-            throw new SocketException((int) SocketError.TimedOut);
         }
         catch
         {

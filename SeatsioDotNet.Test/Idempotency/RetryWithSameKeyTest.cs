@@ -15,6 +15,39 @@ public class RetryWithSameKeyTest : IdempotencyTestBase
     }
 
     [Fact]
+    public void IsRejectedWithoutAnException()
+    {
+        Assert.Throws<ArgumentNullException>(() => Client.WithIdempotencyKey((SeatsioException) null));
+    }
+
+    [Fact]
+    public async Task TheKeyIsNotKnownToBeHonoredWhenTheResponseDoesNotSaySo()
+    {
+        Handler.Then(HttpStatusCode.OK, "{}", FakeHandler.Status("executed"));
+        await Write();
+        Client.SetMaxRetries(0);
+        Handler.Then(HttpStatusCode.InternalServerError, FakeHandler.Errors("BOOM"));
+
+        var e = await Fails(() => Write());
+
+        Assert.Null(e.IdempotencyKeyHonored);
+        Assert.True(e.IsSafeToRetryWithSameKey);
+    }
+
+    [Fact]
+    public async Task TheWindowReportsTheTimeLeft()
+    {
+        var e = await UnknownOutcomeOnHonoringRoute();
+        Assert.Equal(IdempotencyKeyWindow.Length, e.IdempotencyKeyWindow.Remaining);
+
+        Clock.Advance(TimeSpan.FromMinutes(2));
+        Assert.Equal(TimeSpan.FromMinutes(3), e.IdempotencyKeyWindow.Remaining);
+
+        Clock.Advance(TimeSpan.FromMinutes(10));
+        Assert.Equal(TimeSpan.Zero, e.IdempotencyKeyWindow.Remaining);
+    }
+
+    [Fact]
     public async Task IsRejectedWhenNotSafe()
     {
         Handler.Then(HttpStatusCode.BadRequest, FakeHandler.Errors("INVALID"));

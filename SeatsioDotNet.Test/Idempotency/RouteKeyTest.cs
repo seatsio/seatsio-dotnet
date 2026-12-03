@@ -7,14 +7,19 @@ namespace SeatsioDotNet.Test.Idempotency;
 public class RouteKeyTest : IdempotencyTestBase
 {
     [Fact]
-    public async Task TheRouteIsTheConcretePathWithoutTheQueryString()
+    public async Task TrustIsLearnedPerConcretePathNotPerPathTemplate()
     {
         Handler.Then(HttpStatusCode.OK, "{}", FakeHandler.Status("executed"));
-        await Client.Events.CreateAsync("chartKey");
-        Handler.ThenThrow(FakeHandler.ConnectionReset).Then(HttpStatusCode.OK);
-        await Client.Events.CreateAsync("chartKey");
+        await Client.Charts.UpdateAsync("abc", "name");
 
+        Handler.ThenThrow(FakeHandler.ConnectionReset).Then(HttpStatusCode.OK);
+        await Client.Charts.UpdateAsync("abc", "name");
         Assert.Equal(3, Handler.Count);
+
+        Handler.ThenThrow(FakeHandler.ConnectionReset);
+        var e = await Fails(() => Client.Charts.UpdateAsync("def", "name"));
+        Assert.Equal(4, Handler.Count);
+        Assert.False(e.IsSafeToRetryWithSameKey);
     }
 
     [Fact]

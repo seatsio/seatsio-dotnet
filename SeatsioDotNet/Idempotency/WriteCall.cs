@@ -52,5 +52,10 @@ internal sealed class WriteCall
         }
     }
 
+    public void Redirected()
+    {
+        MayHaveRun = true;
+    }
+
     public bool MayRetryAfter(TimeSpan delay) => !MayHaveRun || Window.IsOpenAfter(delay);
 }

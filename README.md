@@ -287,10 +287,15 @@ var keyedClient = client.WithIdempotencyKey(Guid.NewGuid());
 You can pass in a custom `HttpClient` (e.g. one that was created by a `IHttpClientFactory`):
 
 ```csharp
-var httpClient = factory.CreateClient();
+services.AddHttpClient("seatsio")
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
+
+var httpClient = factory.CreateClient("seatsio");
 new SeatsioClient(Region.EU(), "<secret key>", httpClient);
 ```
 
-Retries and idempotency keys work the same with a custom `HttpClient`. Make sure its handler does not follow redirects automatically (`AllowAutoRedirect = false`): the client follows redirects itself for reads, and must not follow them for writes. `SeatsioMessageHandler` is no longer needed and is obsolete.
+Retries and idempotency keys work the same with a custom `HttpClient`. Its handler must not follow redirects automatically (`AllowAutoRedirect = false`, which is not the .NET default): the client follows redirects itself for reads, and must not follow them for writes. A write that the handler redirected anyway fails with a `SeatsioException` whose `OutcomeIsUnknown` is `true`.
 
-Alternatively, you can implement your own retry logic. There's an example in [CustomHttpClientTest.cs](SeatsioDotNet.Test/CustomHttpClientTest.cs).
+`SeatsioMessageHandler` is obsolete: it no longer retries, and ignores its `maxRetries` argument. Use `SetMaxRetries` instead.
+
+If you add your own retry logic on top, turn the built-in retries off with `SetMaxRetries(0)`, or the two multiply. There's an example in [CustomHttpClientTest.cs](SeatsioDotNet.Test/CustomHttpClientTest.cs).

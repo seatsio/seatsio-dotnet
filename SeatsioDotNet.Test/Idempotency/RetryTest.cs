@@ -51,6 +51,7 @@ public class RetryTest : IdempotencyTestBase
     [InlineData("120", 30000)]
     [InlineData("Wed, 21 Oct 2015 07:28:00 GMT", 200)]
     [InlineData("nonsense", 200)]
+    [InlineData("-5", 200)]
     public async Task HonorsRetryAfterWhenLongerThanTheBackoff(string retryAfter, int expectedMs)
     {
         Handler.Then(HttpStatusCode.TooManyRequests, "{}", r => r.Headers.TryAddWithoutValidation("Retry-After", retryAfter))
@@ -59,6 +60,30 @@ public class RetryTest : IdempotencyTestBase
         await Write();
 
         Assert.Equal(TimeSpan.FromMilliseconds(expectedMs), Clock.Sleeps.Single());
+    }
+
+    [Fact]
+    public async Task ACancellationDuringARequestStopsRetryingAndTheWriteMayHaveRun()
+    {
+        using var cancellation = new CancellationTokenSource();
+        Handler.Always(_ =>
+        {
+            cancellation.Cancel();
+            throw new TaskCanceledException("cancelled", null, cancellation.Token);
+        });
+
+        var e = await Fails(() => Client.Charts.CreateAsync(cancellationToken: cancellation.Token));
+
+        Assert.Equal(1, Handler.Count);
+        Assert.IsType<SeatsioTimeoutException>(e);
+        Assert.True(e.OutcomeIsUnknown);
+        Assert.False(e.IsSafeToRetryWithSameKey);
+    }
+
+    [Fact]
+    public void NegativeMaxRetriesAreRejected()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => Client.SetMaxRetries(-1));
     }
 
     [Fact]

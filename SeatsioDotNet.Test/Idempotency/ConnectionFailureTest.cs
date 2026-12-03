@@ -1,6 +1,8 @@
 using System;
+using System.IO;
 using System.Net;
 using System.Net.Http;
+using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
 
@@ -120,6 +122,17 @@ public class ConnectionFailureTest : IdempotencyTestBase
     }
 
     [Fact]
+    public async Task RequestsRejectedBeforeSendingAreNotRetriedAndWereNotExecuted()
+    {
+        Handler.Always(_ => throw new NotSupportedException("unsupported scheme"));
+
+        var e = await Fails(() => Write());
+
+        Assert.Equal(1, Handler.Count);
+        Assert.False(e.OutcomeIsUnknown);
+    }
+
+    [Fact]
     public async Task ARequestTimeoutOfAWriteIsATimeoutWithAnUnknownOutcome()
     {
         Handler.ThenThrow(() => new TaskCanceledException("timeout", new TimeoutException()));
@@ -146,6 +159,27 @@ public class RealSocketConnectionFailureTest
         Assert.False(e.OutcomeIsUnknown);
         Assert.True(e.IsSafeToRetryWithSameKey);
     }
+
+    [Fact]
+    public async Task AConnectTimeoutOnTheDefaultHttpStackCountsAsNeverSent()
+    {
+        var clock = new FakeClock();
+        var connects = 0;
+        var httpClient = SeatsioRestClient.CreateHttpClient(TimeSpan.FromMilliseconds(50), async (_, cancellationToken) =>
+        {
+            Interlocked.Increment(ref connects);
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            return Stream.Null;
+        });
+        var client = new SeatsioClient("secret", null, "http://api.seatsio.test", httpClient, clock).SetMaxRetries(1);
+
+        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => client.Charts.CreateAsync());
+
+        Assert.Equal(2, connects);
+        Assert.IsNotType<SeatsioTimeoutException>(e);
+        Assert.False(e.OutcomeIsUnknown);
+        Assert.True(e.IsSafeToRetryWithSameKey);
+    }
 }
 
 public class NeverSentClassificationTest
@@ -161,10 +195,27 @@ public class NeverSentClassificationTest
         Assert.Equal(neverSent, SeatsioRestClient.NeverSent(new HttpRequestException(error, "x")));
     }
 
-    [Fact]
-    public void RequestsRejectedBeforeSendingWereNeverSent()
+    public static TheoryData<Exception> RejectionsBeforeSending => new()
     {
-        Assert.True(SeatsioRestClient.NeverSent(new NotSupportedException("scheme")));
+        new NotSupportedException("scheme"),
+        new UriFormatException("uri"),
+        new ArgumentException("argument")
+    };
+
+    [Theory]
+    [MemberData(nameof(RejectionsBeforeSending))]
+    public void RequestsRejectedBeforeSendingWereNeverSent(Exception rejection)
+    {
+        Assert.True(SeatsioRestClient.NeverSent(rejection));
+        Assert.True(SeatsioRestClient.RejectedBeforeSending(rejection));
+    }
+
+    [Theory]
+    [MemberData(nameof(RejectionsBeforeSending))]
+    public void WrappedRejectionsMayHaveBeenSent(Exception rejection)
+    {
+        Assert.False(SeatsioRestClient.NeverSent(new InvalidOperationException("wrapped", rejection)));
+        Assert.False(SeatsioRestClient.NeverSent(new HttpRequestException("wrapped", rejection)));
     }
 
     [Fact]

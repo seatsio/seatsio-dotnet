@@ -35,8 +35,8 @@ public class SeatsioException : Exception
     public Guid? IdempotencyKey { get; private set; }
 
     /// <summary>
-    /// Whether the server honored the idempotency key: true or false when the response said so, the
-    /// client's knowledge of the route when it did not, and null when there was no response.
+    /// Whether the server honored the idempotency key: true or false when the response said so in its
+    /// <c>Idempotency-Key-Status</c> header, and null when it did not or when there was no response.
     /// </summary>
     public bool? IdempotencyKeyHonored { get; private set; }
 
@@ -121,6 +121,18 @@ public class SeatsioException : Exception
         exception.IdempotencyKey = idempotencyKey;
         exception.OutcomeIsUnknown = isWrite ? mayHaveRun : !neverSent;
         exception._safeToRetryWithSameKey = isWrite && (!mayHaveRun || routeHonorsKeys);
+        exception._window = window;
+        return exception;
+    }
+
+    internal static SeatsioException FromRedirectedWrite(string description, Uri redirectedTo, Guid? idempotencyKey,
+        IdempotencyKeyWindow window)
+    {
+        var exception = new SeatsioException(description + " was redirected to " + redirectedTo +
+                                             ". Writes must not follow redirects: create the HttpClient with a handler that has AllowAutoRedirect = false.",
+            (Exception) null);
+        exception.IdempotencyKey = idempotencyKey;
+        exception.OutcomeIsUnknown = true;
         exception._window = window;
         return exception;
     }

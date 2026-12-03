@@ -1,8 +1,12 @@
 using System;
 using System.Linq;
 using System.Net;
+using System.Net.Http;
+using System.Threading;
 using System.Threading.Tasks;
 using RestSharp;
+using RestSharp.Interceptors;
+using SeatsioDotNet.Idempotency;
 using Xunit;
 
 namespace SeatsioDotNet.Test.Idempotency;
@@ -84,6 +88,46 @@ public class RequestsTest : IdempotencyTestBase
     }
 
     [Fact]
+    public async Task AWriteRedirectedByTheHttpClientFailsWithAnUnknownOutcome()
+    {
+        Handler.Then(r =>
+        {
+            r.RequestUri = new Uri(BaseUrl + "/elsewhere");
+            return FakeHandler.Json(HttpStatusCode.OK, "{}");
+        });
+
+        var e = await Fails(() => Write());
+
+        Assert.Single(Handler.Requests);
+        Assert.True(e.OutcomeIsUnknown);
+        Assert.False(e.IsSafeToRetryWithSameKey);
+        Assert.NotNull(e.IdempotencyKey);
+        Assert.Contains("was redirected to " + BaseUrl + "/elsewhere", e.Message);
+    }
+
+    [Fact]
+    public async Task AReadRedirectedByTheHttpClientSucceeds()
+    {
+        Handler.Then(r =>
+        {
+            r.RequestUri = new Uri(BaseUrl + "/elsewhere");
+            return FakeHandler.Json(HttpStatusCode.OK, "{}");
+        });
+
+        await Read();
+
+        Assert.Single(Handler.Requests);
+    }
+
+    [Fact]
+    public void TheObsoleteSeatsioMessageHandlerDoesNotFollowRedirects()
+    {
+#pragma warning disable CS0618
+        Assert.False(new SeatsioMessageHandler(3).AllowAutoRedirect);
+#pragma warning restore CS0618
+    }
+
+    [Fact]
     public async Task ReadsFollowRedirects()
     {
         Handler.Then(HttpStatusCode.Found, null, r => r.Headers.Location = new Uri(BaseUrl + "/elsewhere"))
@@ -120,6 +164,42 @@ public class RequestsBypassTest : IdempotencyTestBase
             Assert.True(request.Headers.ContainsKey("Authorization"));
             Assert.Equal("workspace-key", request.WorkspaceKey);
             Assert.Equal(".NET", request.ClientLib);
+        }
+    }
+
+    [Fact]
+    public async Task CallingExecuteAsyncOnTheClassGoesThroughTheRetryLoop()
+    {
+        Handler.Then(HttpStatusCode.TooManyRequests).Then(HttpStatusCode.OK);
+        var restClient = new SeatsioRestClient(new RestClientOptions(BaseUrl), new HttpClient(Handler),
+            new IdempotencyState(SeatsioRestClient.DefaultMaxRetries, Clock), null, null);
+
+        await restClient.ExecuteAsync(new RestRequest("/charts"));
+
+        Assert.Equal(2, Handler.Count);
+    }
+
+    [Fact]
+    public async Task WritesUseTheRequestOptionsOfTheClient()
+    {
+        var interceptor = new CountingInterceptor();
+        var options = new RestClientOptions(BaseUrl) { Interceptors = { interceptor } };
+        var restClient = new SeatsioRestClient(options, new HttpClient(Handler),
+            new IdempotencyState(SeatsioRestClient.DefaultMaxRetries, Clock), null, null);
+
+        await restClient.ExecuteAsync(new RestRequest("/charts", Method.Post));
+
+        Assert.Equal(1, interceptor.Count);
+    }
+
+    private sealed class CountingInterceptor : Interceptor
+    {
+        public int Count { get; private set; }
+
+        public override System.Threading.Tasks.ValueTask BeforeHttpRequest(HttpRequestMessage requestMessage, CancellationToken cancellationToken)
+        {
+            Count++;
+            return System.Threading.Tasks.ValueTask.CompletedTask;
         }
     }
 

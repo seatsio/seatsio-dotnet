@@ -16,6 +16,16 @@ public class ErrorResponseTest : IdempotencyTestBase
     }
 
     [Fact]
+    public async Task ListingCategoriesThrowsOnAnErrorResponse()
+    {
+        Handler.Then(HttpStatusCode.NotFound, FakeHandler.Errors("CHART_NOT_FOUND"));
+
+        var e = await Assert.ThrowsAsync<SeatsioException>(() => Client.Charts.ListCategoriesAsync("unknownChart"));
+
+        Assert.Equal("CHART_NOT_FOUND", e.Errors[0].Code);
+    }
+
+    [Fact]
     public void TheErrorBodyOfAResponseIsParsedOnce()
     {
         var response = new RestResponse(new RestRequest())

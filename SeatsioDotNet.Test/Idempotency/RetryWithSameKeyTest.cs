@@ -109,6 +109,36 @@ public class RetryWithSameKeyTest : IdempotencyTestBase
     }
 
     [Fact]
+    public async Task AReplayedAnswerAfterALostResponseHasAKnownOutcome()
+    {
+        Handler.Then(HttpStatusCode.OK, "{}", FakeHandler.Status("executed"));
+        await Write();
+        Handler.ThenThrow(FakeHandler.ConnectionReset)
+            .Then(HttpStatusCode.BadRequest, FakeHandler.Errors("INVALID"), FakeHandler.Status("replayed"));
+
+        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Write());
+
+        Assert.Equal(3, Handler.Count);
+        Assert.True(e.Replayed);
+        Assert.False(e.OutcomeIsUnknown);
+        Assert.False(e.IsSafeToRetryWithSameKey);
+    }
+
+    [Fact]
+    public async Task A429IsNotSafeToRetryWhenAnEarlierAttemptMayHaveRunOnARouteNotKnownToHonorKeys()
+    {
+        Client.SetMaxRetries(1);
+        Handler.Then(HttpStatusCode.Conflict, FakeHandler.Errors("IDEMPOTENCY_KEY_IN_USE"))
+            .Then(HttpStatusCode.TooManyRequests, "{}");
+
+        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Write());
+
+        Assert.Equal(2, Handler.Count);
+        Assert.True(e.OutcomeIsUnknown);
+        Assert.False(e.IsSafeToRetryWithSameKey);
+    }
+
+    [Fact]
     public async Task ReadsAreNeverSafeToRetryWithAKey()
     {
         Handler.Then(HttpStatusCode.InternalServerError, "{}");

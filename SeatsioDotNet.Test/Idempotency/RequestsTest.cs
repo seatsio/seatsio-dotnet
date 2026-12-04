@@ -149,11 +149,39 @@ public class RequestsTest : IdempotencyTestBase
     }
 
     [Fact]
-    public void TheObsoleteSeatsioMessageHandlerDoesNotFollowRedirects()
+    public async Task AWriteWithADefaultQueryParameterIsNotARedirect()
     {
-#pragma warning disable CS0618
-        Assert.False(new SeatsioMessageHandler(3).AllowAutoRedirect);
-#pragma warning restore CS0618
+        var restClient = new SeatsioRestClient(new RestClientOptions(BaseUrl), new HttpClient(Handler),
+            new SharedIdempotencyState(SeatsioRestClient.DefaultMaxRetries, Clock), null, null);
+        restClient.AddDefaultQueryParameter("a", "1");
+
+        var response = await restClient.ExecuteAsync(new RestRequest("/charts", Method.Post));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.False(SeatsioRestClient.TryGetFailure(response, out _));
+    }
+
+    [Fact]
+    public async Task AWriteWhoseQueryTheHttpClientChangedIsNotARedirect()
+    {
+        Handler.Then(r =>
+        {
+            r.RequestUri = new Uri(r.RequestUri + "?added=1");
+            return FakeHandler.Json(HttpStatusCode.OK, "{}");
+        });
+
+        await Write();
+
+        Assert.Single(Handler.Requests);
+    }
+
+    [Fact]
+    public void UsingTheObsoleteSeatsioMessageHandlerFailsToCompile()
+    {
+        var type = typeof(SeatsioClient).Assembly.GetType("SeatsioMessageHandler")!;
+        var obsolete = (ObsoleteAttribute) Attribute.GetCustomAttribute(type, typeof(ObsoleteAttribute))!;
+
+        Assert.True(obsolete.IsError);
     }
 
     [Fact]
@@ -342,6 +370,51 @@ public class RequestsBypassTest : IdempotencyTestBase
 
         Assert.Same(redirectOptions, copy.RedirectOptions);
         Assert.False(copy.ThrowOnAnyError);
+    }
+
+    [Fact]
+    public async Task DownloadingAStreamGoesThroughTheRetryLoop()
+    {
+        Handler.Then(HttpStatusCode.TooManyRequests).Then(HttpStatusCode.OK, "content");
+        var restClient = NewRestClient(new RestClientOptions(BaseUrl));
+
+        await using var stream = await restClient.DownloadStreamAsync(new RestRequest("/charts"));
+
+        Assert.Equal(2, Handler.Count);
+        Assert.Equal("content", await new System.IO.StreamReader(stream!).ReadToEndAsync());
+    }
+
+    [Fact]
+    public async Task DownloadingDataThroughTheInterfaceGoesThroughTheRetryLoop()
+    {
+        Handler.Then(HttpStatusCode.TooManyRequests).Then(HttpStatusCode.OK, "content");
+        IRestClient restClient = NewRestClient(new RestClientOptions(BaseUrl));
+
+        var data = await restClient.DownloadDataAsync(new RestRequest("/charts"));
+
+        Assert.Equal(2, Handler.Count);
+        Assert.Equal("content", Encoding.UTF8.GetString(data!));
+    }
+
+    [Fact]
+    public async Task AFailedDownloadReturnsNull()
+    {
+        Handler.Then(HttpStatusCode.BadRequest, FakeHandler.Errors("INVALID"));
+
+        var stream = await NewRestClient(new RestClientOptions(BaseUrl)).DownloadStreamAsync(new RestRequest("/charts"));
+
+        Assert.Null(stream);
+    }
+
+    [Fact]
+    public async Task AFailedDownloadThrowsTheSeatsioExceptionWithThrowOnAnyError()
+    {
+        Handler.Then(HttpStatusCode.BadRequest, FakeHandler.Errors("INVALID"));
+        var restClient = NewRestClient(new RestClientOptions(BaseUrl) { ThrowOnAnyError = true });
+
+        var e = await Assert.ThrowsAsync<SeatsioException>(() => restClient.DownloadStreamAsync(new RestRequest("/charts")));
+
+        Assert.Equal("INVALID", e.Errors[0].Code);
     }
 
     private SeatsioRestClient NewRestClient(RestClientOptions options)

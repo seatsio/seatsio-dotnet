@@ -10,12 +10,6 @@ internal sealed class WriteCall
 
     public WriteCall(SharedIdempotencyState state, string route, IdempotencyKeyWindow inheritedWindow)
     {
-        if (inheritedWindow != null && !inheritedWindow.IsOpen)
-        {
-            throw new InvalidOperationException(
-                "The idempotency key window of the original request has closed: the server may have forgotten the key, so retrying with it could execute the request twice.");
-        }
-
         _state = state;
         Route = route;
         _ignoredCountAtStart = state.IgnoredCount;

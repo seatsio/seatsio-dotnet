@@ -126,7 +126,7 @@ namespace SeatsioDotNet
 
 [Obsolete("SeatsioMessageHandler no longer retries and ignores maxRetries. Retries are built into SeatsioClient, " +
           "whatever HttpClient it uses: set their number with SeatsioClient.SetMaxRetries(n), and pass an HttpClient " +
-          "whose handler has AllowAutoRedirect = false.")]
+          "whose handler has AllowAutoRedirect = false.", true)]
 public class SeatsioMessageHandler : HttpClientHandler
 {
     public SeatsioMessageHandler(int maxRetries)

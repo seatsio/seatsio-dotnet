@@ -4,7 +4,6 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
-using System.Net.Sockets;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Threading;
@@ -161,8 +160,29 @@ public class SeatsioRestClient : RestClient, IRestClient
         return ((IRestClient) this).ExecuteAsync(request, cancellationToken);
     }
 
+    async Task<Stream> IRestClient.DownloadStreamAsync(RestRequest request, CancellationToken cancellationToken)
+    {
+        var response = await ExecuteWithRetriesAsync(request, cancellationToken);
+        if (Failures.TryGetValue(request, out var failure))
+        {
+            return Options.ThrowOnAnyError ? throw failure : null;
+        }
+
+        return new MemoryStream(response.RawBytes ?? Array.Empty<byte>(), false);
+    }
+
+    public new Task<Stream> DownloadStreamAsync(RestRequest request, CancellationToken cancellationToken = default)
+    {
+        return ((IRestClient) this).DownloadStreamAsync(request, cancellationToken);
+    }
+
     private WriteCall PrepareWrite(RestRequest request)
     {
+        if (_inheritedWindow is { IsOpen: false })
+        {
+            throw SeatsioException.FromClosedWindow(_idempotencyKey, _inheritedWindow);
+        }
+
         var call = new WriteCall(State, Route(request), _inheritedWindow);
         request.AddOrUpdateHeader(IdempotencyKeyHeader, (_idempotencyKey ?? Guid.NewGuid()).ToString());
         return call;
@@ -243,7 +263,7 @@ public class SeatsioRestClient : RestClient, IRestClient
 
         try
         {
-            return this.BuildUri(request) != response.ResponseUri;
+            return this.BuildUri(request).GetLeftPart(UriPartial.Path) != response.ResponseUri.GetLeftPart(UriPartial.Path);
         }
         catch (Exception)
         {
@@ -325,41 +345,17 @@ public class SeatsioRestClient : RestClient, IRestClient
         config.UseSerializer(() => new SystemTextJsonSerializer(SharedJsonSerializerOptions));
     }
 
-    internal static HttpClient CreateHttpClient() => CreateHttpClient(ConnectTimeout, ConnectSocketAsync);
+    internal static HttpClient CreateHttpClient() => CreateHttpClient(ConnectTimeout);
 
     internal static HttpClient CreateHttpClient(TimeSpan connectTimeout,
-        Func<DnsEndPoint, CancellationToken, ValueTask<Stream>> connect)
+        Func<DnsEndPoint, CancellationToken, ValueTask<Stream>> connect = null)
     {
-        var handler = new SocketsHttpHandler
+        var handler = new SocketsHttpHandler { AllowAutoRedirect = false, ConnectTimeout = connectTimeout };
+        if (connect != null)
         {
-            AllowAutoRedirect = false,
-            ConnectCallback = (context, cancellationToken) =>
-                ConnectWithTimeoutAsync(context.DnsEndPoint, connect, connectTimeout, cancellationToken)
-        };
+            handler.ConnectCallback = (context, cancellationToken) => connect(context.DnsEndPoint, cancellationToken);
+        }
+
         return new HttpClient(handler);
-    }
-
-    private static async ValueTask<Stream> ConnectWithTimeoutAsync(DnsEndPoint endPoint,
-        Func<DnsEndPoint, CancellationToken, ValueTask<Stream>> connect, TimeSpan connectTimeout,
-        CancellationToken cancellationToken)
-    {
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(connectTimeout);
-        return await connect(endPoint, timeout.Token);
-    }
-
-    private static async ValueTask<Stream> ConnectSocketAsync(DnsEndPoint endPoint, CancellationToken cancellationToken)
-    {
-        var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
-        try
-        {
-            await socket.ConnectAsync(endPoint, cancellationToken);
-            return new NetworkStream(socket, ownsSocket: true);
-        }
-        catch
-        {
-            socket.Dispose();
-            throw;
-        }
     }
 }

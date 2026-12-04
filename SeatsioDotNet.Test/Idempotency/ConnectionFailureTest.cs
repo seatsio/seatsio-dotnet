@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Net;
 using System.Net.Http;
+using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
@@ -178,6 +179,37 @@ public class RealSocketConnectionFailureTest
         var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => client.Charts.CreateAsync());
 
         Assert.Equal(2, connects);
+        Assert.IsNotType<SeatsioTimeoutException>(e);
+        Assert.False(e.OutcomeIsUnknown);
+        Assert.True(e.IsSafeToRetryWithSameKey);
+    }
+
+    [Fact]
+    public async Task AHangingTlsHandshakeOnTheDefaultHttpStackCountsAsNeverSent()
+    {
+        var clock = new FakeClock();
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var accepted = new List<Socket>();
+        var accepting = Task.Run(async () =>
+        {
+            while (true)
+            {
+                var socket = await listener.AcceptSocketAsync();
+                lock (accepted) accepted.Add(socket);
+            }
+        });
+        var port = ((IPEndPoint) listener.LocalEndpoint).Port;
+        var httpClient = SeatsioRestClient.CreateHttpClient(TimeSpan.FromMilliseconds(200));
+        var client = new SeatsioClient("secret", null, "https://127.0.0.1:" + port, httpClient, clock).SetMaxRetries(1);
+
+        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => client.Charts.CreateAsync());
+
+        lock (accepted)
+        {
+            Assert.Equal(2, accepted.Count);
+            accepted.ForEach(s => s.Dispose());
+        }
         Assert.IsNotType<SeatsioTimeoutException>(e);
         Assert.False(e.OutcomeIsUnknown);
         Assert.True(e.IsSafeToRetryWithSameKey);

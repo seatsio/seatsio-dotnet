@@ -79,8 +79,12 @@ public class RetryWithSameKeyTest : IdempotencyTestBase
         Clock.Advance(TimeSpan.FromMinutes(6));
 
         Assert.False(e.IsSafeToRetryWithSameKey);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => Write(retryClient));
+        var closed = await Assert.ThrowsAsync<SeatsioException>(() => Write(retryClient));
         Assert.Equal(1, Handler.Count);
+        Assert.Equal(e.IdempotencyKey, closed.IdempotencyKey);
+        Assert.True(closed.OutcomeIsUnknown);
+        Assert.False(closed.IsSafeToRetryWithSameKey);
+        Assert.Contains("window", closed.Message);
     }
 
     [Fact]

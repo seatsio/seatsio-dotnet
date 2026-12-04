@@ -126,6 +126,17 @@ public class SeatsioException : Exception
         return exception;
     }
 
+    internal static SeatsioException FromClosedWindow(Guid? idempotencyKey, IdempotencyKeyWindow window)
+    {
+        var exception = new SeatsioException(
+            "The idempotency key window of the original request has closed: the server may have forgotten the key, so retrying with it could execute the request twice.",
+            (Exception) null);
+        exception.IdempotencyKey = idempotencyKey;
+        exception.OutcomeIsUnknown = true;
+        exception._window = window;
+        return exception;
+    }
+
     public struct SeatsioExceptionTo
     {
         public List<SeatsioApiError> Errors { get; set; }

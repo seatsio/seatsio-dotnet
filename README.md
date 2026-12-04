@@ -239,7 +239,7 @@ The client retries a request automatically, up to 5 times with exponential backo
 
 - the server answers `429 - Too Many Requests` (a `Retry-After` header is honored, up to 30 seconds);
 - the server answers `409` with error code `IDEMPOTENCY_KEY_IN_USE` (another attempt with the same key is still running);
-- the request could not reach the server at all (the host was not found, or the connection or TLS handshake failed), for up to 30 seconds;
+- the request could not reach the server at all (the host was not found, or the connection or TLS handshake failed or timed out), for up to 30 seconds;
 - a write failed in a way that leaves its outcome unknown (e.g. a timeout or a reset connection), but only when the server has already shown that it honors idempotency keys for that URL, and only within 5 minutes of the first attempt.
 
 Other errors, including `5xx` responses, are not retried.
@@ -259,7 +259,7 @@ Passing in 0 disables retries completely. In that case, the client will never re
 A `SeatsioException` tells you whether the request may have been executed:
 
 - `OutcomeIsUnknown` is `false`: the request was not executed.
-- `OutcomeIsUnknown` is `true` and `IsSafeToRetryWithSameKey` is `true`: repeat the call with the same idempotency key. The server executes it at most once. This is only possible within 5 minutes of the first attempt.
+- `OutcomeIsUnknown` is `true` and `IsSafeToRetryWithSameKey` is `true`: repeat the call with the same idempotency key. The server executes it at most once. This is only possible within 5 minutes of the first attempt: after that, the call fails before it is sent, with a `SeatsioException` whose `IsSafeToRetryWithSameKey` is `false`.
 
   ```csharp
   try
@@ -301,8 +301,8 @@ new SeatsioClient(Region.EU(), "<secret key>", httpClient);
 The client sends idempotency keys and retries requests with a custom `HttpClient` too, provided its handler is set up as above:
 
 - It must not follow redirects automatically (`AllowAutoRedirect = false`, which is not the .NET default): the client follows redirects itself for reads, and must not follow them for writes. A write that the handler redirected anyway fails with a `SeatsioException` whose `OutcomeIsUnknown` is `true`.
-- It needs a `ConnectTimeout` shorter than the 10-second request timeout (the .NET default is infinite). Without one, a connection attempt that hangs ends as a request timeout: the client can't tell that the request never reached the server, so it doesn't retry it, and reports a write as `OutcomeIsUnknown`.
+- It needs a `ConnectTimeout` shorter than the 10-second request timeout (the .NET default is infinite). It covers the TLS handshake too. Without one, a connection attempt that hangs ends as a request timeout: the client can't tell that the request never reached the server, so it doesn't retry it, and reports a write as `OutcomeIsUnknown`.
 
-`SeatsioMessageHandler` is obsolete: it no longer retries, and ignores its `maxRetries` argument. Use `SetMaxRetries` instead. It also has no connect timeout, so use a `SocketsHttpHandler` set up as above.
+`SeatsioMessageHandler` is obsolete, and code that uses it no longer compiles: it would not retry, and would ignore its `maxRetries` argument. Use `SetMaxRetries` instead, and a `SocketsHttpHandler` set up as above.
 
 If you add your own retry logic on top, turn the built-in retries off with `SetMaxRetries(0)`, or the two multiply. There's an example in [CustomHttpClientTest.cs](SeatsioDotNet.Test/CustomHttpClientTest.cs).

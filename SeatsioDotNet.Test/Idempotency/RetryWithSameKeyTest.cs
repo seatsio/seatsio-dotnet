@@ -125,6 +125,22 @@ public class RetryWithSameKeyTest : IdempotencyTestBase
     }
 
     [Fact]
+    public async Task AnExecutedAnswerAfterALostResponseHasAKnownOutcome()
+    {
+        Handler.Then(HttpStatusCode.OK, "{}", FakeHandler.Status("executed"));
+        await Write();
+        Handler.ThenThrow(FakeHandler.ConnectionReset)
+            .Then(HttpStatusCode.BadRequest, FakeHandler.Errors("INVALID"), FakeHandler.Status("executed"));
+
+        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Write());
+
+        Assert.Equal(3, Handler.Count);
+        Assert.False(e.Replayed);
+        Assert.False(e.OutcomeIsUnknown);
+        Assert.False(e.IsSafeToRetryWithSameKey);
+    }
+
+    [Fact]
     public async Task A429IsNotSafeToRetryWhenAnEarlierAttemptMayHaveRunOnARouteNotKnownToHonorKeys()
     {
         Client.SetMaxRetries(1);

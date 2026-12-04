@@ -137,7 +137,7 @@ public class ConnectionFailureTest : IdempotencyTestBase
     [Fact]
     public async Task ARequestTimeoutOfAWriteIsATimeoutWithAnUnknownOutcome()
     {
-        Handler.ThenThrow(() => new TaskCanceledException("timeout", new TimeoutException()));
+        Handler.ThenThrow(() => new TaskCanceledException("timeout", new TimeoutException("canceled", new TaskCanceledException())));
 
         var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Write());
 
@@ -174,6 +174,33 @@ public class RealSocketConnectionFailureTest
             return Stream.Null;
         });
         var client = new SeatsioClient("secret", null, "http://api.seatsio.test", httpClient, clock).SetMaxRetries(1);
+
+        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => client.Charts.CreateAsync());
+
+        Assert.Equal(2, connects);
+        Assert.IsNotType<SeatsioTimeoutException>(e);
+        Assert.False(e.OutcomeIsUnknown);
+        Assert.True(e.IsSafeToRetryWithSameKey);
+    }
+
+    [Fact]
+    public async Task AHandlerConnectTimeoutOnACustomHttpClientCountsAsNeverSent()
+    {
+        var clock = new FakeClock();
+        var connects = 0;
+        var handler = new SocketsHttpHandler
+        {
+            AllowAutoRedirect = false,
+            ConnectTimeout = TimeSpan.FromMilliseconds(50),
+            ConnectCallback = async (_, cancellationToken) =>
+            {
+                Interlocked.Increment(ref connects);
+                await Task.Delay(Timeout.Infinite, cancellationToken);
+                return Stream.Null;
+            }
+        };
+        var client = new SeatsioClient("secret", null, "http://api.seatsio.test", new HttpClient(handler), clock)
+            .SetMaxRetries(1);
 
         var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => client.Charts.CreateAsync());
 
@@ -227,5 +254,22 @@ public class NeverSentClassificationTest
         Assert.False(SeatsioRestClient.NeverSent(new TaskCanceledException()));
         Assert.False(SeatsioRestClient.NeverSent(new System.IO.IOException()));
         Assert.False(SeatsioRestClient.NeverSent(null));
+    }
+
+    [Fact]
+    public void AHandlerConnectTimeoutWasNeverSent()
+    {
+        var connectTimeout = new TaskCanceledException("canceled", new TimeoutException("connect timeout"));
+
+        Assert.True(SeatsioRestClient.NeverSent(connectTimeout));
+    }
+
+    [Fact]
+    public void AnHttpClientRequestTimeoutMayHaveBeenSent()
+    {
+        var requestTimeout = new TaskCanceledException("timeout",
+            new TimeoutException("canceled", new TaskCanceledException()));
+
+        Assert.False(SeatsioRestClient.NeverSent(requestTimeout));
     }
 }

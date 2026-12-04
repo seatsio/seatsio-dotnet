@@ -125,7 +125,7 @@ public class SeatsioRestClient : RestClient, IRestClient
 
                 Failures.AddOrUpdate(request, SeatsioException.FromConnectionFailure(
                     request.Method + " " + DescribeUrl(request), response.ErrorException,
-                    response.ErrorException is OperationCanceledException, neverSent, key,
+                    response.ErrorException is OperationCanceledException && !neverSent, neverSent, key,
                     call?.RouteHonorsKeys ?? false, call?.MayHaveRun ?? false, call?.Window));
                 return response;
             }
@@ -263,7 +263,11 @@ public class SeatsioRestClient : RestClient, IRestClient
         }
     }
 
-    internal static bool NeverSent(Exception exception) => FailedToConnect(exception) || RejectedBeforeSending(exception);
+    internal static bool NeverSent(Exception exception) =>
+        FailedToConnect(exception) || TimedOutConnecting(exception) || RejectedBeforeSending(exception);
+
+    internal static bool TimedOutConnecting(Exception exception) =>
+        exception is OperationCanceledException { InnerException: TimeoutException { InnerException: not OperationCanceledException } };
 
     internal static bool FailedToConnect(Exception exception)
     {

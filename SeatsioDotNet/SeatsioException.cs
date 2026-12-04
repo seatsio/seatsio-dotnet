@@ -84,7 +84,8 @@ public class SeatsioException : Exception
 
         var status = ResponseInspection.Status(response);
         var replayed = status == IdempotencyKeyStatus.Replayed;
-        var outcomeIsUnknown = statusCode >= 500 || ResponseInspection.IsKeyInUse(response) || (mayHaveRun && !replayed);
+        var outcomeIsUnknown = statusCode >= 500 || ResponseInspection.IsKeyInUse(response) ||
+                               (mayHaveRun && status is not (IdempotencyKeyStatus.Replayed or IdempotencyKeyStatus.Executed));
         var keyHonored = status != null ? status.Value.IsHonored() : routeHonorsKeys;
         var rejectedBeforeRunning = statusCode == 429 && !outcomeIsUnknown;
 

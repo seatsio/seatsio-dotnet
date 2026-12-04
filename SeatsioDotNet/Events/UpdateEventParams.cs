@@ -13,7 +13,19 @@ public class UpdateEventParams
     public Dictionary<string, object> ObjectCategories { get; set; }
     public Category[] Categories { get; set; }
     public PriceModifier[] PriceModifiers { get; set; }
-    public Dictionary<string, string> ObjectPriceModifiers { get; set; }
+    private Dictionary<string, string> _objectPriceModifiers;
+
+    public Dictionary<string, string> ObjectPriceModifiers
+    {
+        get => _objectPriceModifiers;
+        set
+        {
+            _objectPriceModifiers = value;
+            ObjectPriceModifiersSet = true;
+        }
+    }
+
+    internal bool ObjectPriceModifiersSet { get; private set; }
     public bool? IsInThePast { get; set; }
 
     public UpdateEventParams WithKey(string key)

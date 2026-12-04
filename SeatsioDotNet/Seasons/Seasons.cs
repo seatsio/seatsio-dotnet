@@ -126,7 +126,7 @@ public class Seasons
             requestBody.Add("priceModifiers", p.PriceModifiers);
         }
 
-        if (p.ObjectPriceModifiers != null)
+        if (p.ObjectPriceModifiersSet)
         {
             requestBody.Add("objectPriceModifiers", p.ObjectPriceModifiers);
         }

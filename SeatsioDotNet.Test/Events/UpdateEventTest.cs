@@ -187,4 +187,18 @@ public class UpdateEventTest : SeatsioClientTest
         Assert.Equal(priceModifiers, retrievedEvent.PriceModifiers);
         Assert.Equal(objectPriceModifiers, retrievedEvent.ObjectPriceModifiers);
     }
+
+    [Fact]
+    public async Task RemoveObjectPriceModifiersWithNull()
+    {
+        var chartKey = CreateTestChart();
+        var evnt = await Client.Events.CreateAsync(chartKey, new CreateEventParams()
+            .WithPriceModifiers(new[] {new PriceModifier("gold", "Gold", "#FFD700")})
+            .WithObjectPriceModifiers(new Dictionary<string, string> {{"A-1", "gold"}}));
+
+        await Client.Events.UpdateAsync(evnt.Key, new UpdateEventParams().WithObjectPriceModifiers(null));
+
+        var retrievedEvent = await Client.Events.RetrieveAsync(evnt.Key);
+        Assert.Null(retrievedEvent.ObjectPriceModifiers);
+    }
 }

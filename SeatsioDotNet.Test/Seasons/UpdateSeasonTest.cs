@@ -135,4 +135,18 @@ public class UpdateSeasonTest : SeatsioClientTest
         Assert.Equal(new Dictionary<string, string> {{"A-1", "gold"}, {"A-2", "gold"}}, retrievedEvent.ObjectPriceModifiers);
         Assert.Equal(new Dictionary<string, string> {{"A-2", "gold"}}, retrievedEvent.OwnObjectPriceModifiers);
     }
+
+    [Fact]
+    public async Task RemoveObjectPriceModifiersWithNull()
+    {
+        var chartKey = CreateTestChart();
+        var season = await Client.Seasons.CreateAsync(chartKey,
+            priceModifiers: new[] {new PriceModifier("gold", "Gold", "#FFD700")},
+            objectPriceModifiers: new Dictionary<string, string> {{"A-1", "gold"}});
+
+        await Client.Seasons.UpdateAsync(season.Key, new UpdateSeasonParams().WithObjectPriceModifiers(null));
+
+        var retrievedSeason = await Client.Seasons.RetrieveAsync(season.Key);
+        Assert.Null(retrievedSeason.ObjectPriceModifiers);
+    }
 }

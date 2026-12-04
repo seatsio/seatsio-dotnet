@@ -22,7 +22,8 @@ public class Seasons
 
     public async Task<Event> CreateAsync(string chartKey, string key = null, string name = null, int? numberOfEvents = null, IEnumerable<string> eventKeys = null,
         TableBookingConfig tableBookingConfig = null, IEnumerable<Channel> channels = null, ForSaleConfig forSaleConfig = null, Category[] categories = null,
-        Dictionary<string, object> objectCategories = null, bool? forSalePropagated = null, CancellationToken cancellationToken = default)
+        Dictionary<string, object> objectCategories = null, bool? forSalePropagated = null,
+        PriceModifier[] priceModifiers = null, Dictionary<string, string> objectPriceModifiers = null, CancellationToken cancellationToken = default)
     {
         Dictionary<string, object> requestBody = new Dictionary<string, object>();
         requestBody.Add("chartKey", chartKey);
@@ -71,6 +72,16 @@ public class Seasons
         {
             requestBody.Add("categories", categories);
         }
+
+        if (priceModifiers != null)
+        {
+            requestBody.Add("priceModifiers", priceModifiers);
+        }
+
+        if (objectPriceModifiers != null)
+        {
+            requestBody.Add("objectPriceModifiers", objectPriceModifiers);
+        }
         
         if (forSalePropagated != null)
         {
@@ -108,6 +119,16 @@ public class Seasons
         if (p.Categories != null)
         {
             requestBody.Add("categories", p.Categories);
+        }
+
+        if (p.PriceModifiers != null)
+        {
+            requestBody.Add("priceModifiers", p.PriceModifiers);
+        }
+
+        if (p.ObjectPriceModifiers != null)
+        {
+            requestBody.Add("objectPriceModifiers", p.ObjectPriceModifiers);
         }
 
         if (p.ForSalePropagated != null)

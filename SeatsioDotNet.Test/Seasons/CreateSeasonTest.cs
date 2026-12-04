@@ -144,4 +144,17 @@ public class CreateSeasonTest : SeatsioClientTest
 
         Assert.False(season.ForSalePropagated);
     }
+
+    [Fact]
+    public async Task PriceModifiersCanBePassedIn()
+    {
+        var chartKey = CreateTestChart();
+        var priceModifiers = new[] {new PriceModifier("gold", "Gold", "#FFD700")};
+        var objectPriceModifiers = new Dictionary<string, string> {{"A-1", "gold"}};
+
+        var season = await Client.Seasons.CreateAsync(chartKey, priceModifiers: priceModifiers, objectPriceModifiers: objectPriceModifiers);
+
+        Assert.Equal(priceModifiers, season.PriceModifiers);
+        Assert.Equal(objectPriceModifiers, season.ObjectPriceModifiers);
+    }
 }

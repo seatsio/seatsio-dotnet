@@ -90,4 +90,33 @@ public class UpdateSeasonTest : SeatsioClientTest
         var retrievedSeason = await Client.Seasons.RetrieveAsync(season.Key);
         Assert.False(retrievedSeason.ForSalePropagated);
     }
+
+    [Fact]
+    public async Task UpdatePriceModifiers()
+    {
+        var chartKey = CreateTestChart();
+        var season = await Client.Seasons.CreateAsync(chartKey);
+
+        var priceModifiers = new[] {new PriceModifier("gold", "Gold", "#FFD700")};
+        var objectPriceModifiers = new Dictionary<string, string> {{"A-1", "gold"}};
+        await Client.Seasons.UpdateAsync(season.Key, new UpdateSeasonParams().WithPriceModifiers(priceModifiers).WithObjectPriceModifiers(objectPriceModifiers));
+
+        var retrievedSeason = await Client.Seasons.RetrieveAsync(season.Key);
+        Assert.Equal(priceModifiers, retrievedSeason.PriceModifiers);
+        Assert.Equal(objectPriceModifiers, retrievedSeason.ObjectPriceModifiers);
+    }
+
+    [Fact]
+    public async Task RemoveObjectPriceModifiers()
+    {
+        var chartKey = CreateTestChart();
+        var season = await Client.Seasons.CreateAsync(chartKey,
+            priceModifiers: new[] {new PriceModifier("gold", "Gold", "#FFD700")},
+            objectPriceModifiers: new Dictionary<string, string> {{"A-1", "gold"}});
+
+        await Client.Seasons.UpdateAsync(season.Key, new UpdateSeasonParams().WithObjectPriceModifiers(new Dictionary<string, string>()));
+
+        var retrievedSeason = await Client.Seasons.RetrieveAsync(season.Key);
+        Assert.Null(retrievedSeason.ObjectPriceModifiers);
+    }
 }

@@ -135,7 +135,7 @@ public class SeatsioRestClient : RestClient, IRestClient
                     call.MayRetryAfterTransportFailure(false);
                 }
 
-                Failures.AddOrUpdate(request, SeatsioException.FromConnectionFailure(
+                Fail(request, call, SeatsioException.FromConnectionFailure(
                     request.Method + " " + DescribeUrl(request), response.ErrorException,
                     response.ErrorException is OperationCanceledException && !neverSent, neverSent, key,
                     call?.RouteHonorsKeys ?? false, call?.MayHaveRun ?? false, call?.Window));
@@ -146,7 +146,7 @@ public class SeatsioRestClient : RestClient, IRestClient
             if (call != null && WasRedirected(request, response))
             {
                 call.Redirected(status);
-                Failures.AddOrUpdate(request, SeatsioException.FromRedirectedWrite(
+                Fail(request, call, SeatsioException.FromRedirectedWrite(
                     request.Method + " " + DescribeUrl(request), response.ResponseUri, key, call.Window));
                 return response;
             }
@@ -158,7 +158,7 @@ public class SeatsioRestClient : RestClient, IRestClient
                 var statusCode = (int) response.StatusCode;
                 if (statusCode < 200 || statusCode >= 300)
                 {
-                    Failures.AddOrUpdate(request, SeatsioException.From(response, key,
+                    Fail(request, call, SeatsioException.From(response, key,
                         call?.RouteHonorsKeys ?? false, call?.MayHaveRun ?? false, call?.Window));
                 }
 
@@ -249,6 +249,12 @@ public class SeatsioRestClient : RestClient, IRestClient
         }
 
         return MayStillRetry(call, deadline);
+    }
+
+    private static void Fail(RestRequest request, WriteCall call, SeatsioException exception)
+    {
+        exception.WindowBoundsTheKey = call?.WindowBoundsTheKey ?? false;
+        Failures.AddOrUpdate(request, exception);
     }
 
     private bool MayStillRetry(WriteCall call, TimeSpan? deadline) =>

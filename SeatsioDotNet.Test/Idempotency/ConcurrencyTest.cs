@@ -86,6 +86,33 @@ public class ConcurrencyTest : IdempotencyTestBase
         Assert.False(e.IsSafeToRetryWithSameKey);
     }
 
+    [Fact]
+    public async Task AClientDerivedFromALaterWritesKnownOutcomeKeepsTheWindowOfAnEarlierWriteStillInFlight()
+    {
+        var keyedClient = Client.WithIdempotencyKey(System.Guid.NewGuid());
+        Client.SetMaxRetries(0);
+        var releaseFirst = new TaskCompletionSource();
+        Handler.Then(_ =>
+        {
+            releaseFirst.Task.Wait();
+            return Answer("executed");
+        }).Then(HttpStatusCode.TooManyRequests, FakeHandler.Errors("RATE_LIMIT_EXCEEDED"));
+
+        var first = Task.Run(() => Write(keyedClient));
+        await UntilSent(1);
+        Clock.Advance(System.TimeSpan.FromMinutes(1));
+        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Write(keyedClient));
+        Assert.False(e.OutcomeIsUnknown);
+        var derived = Client.WithIdempotencyKey(e);
+        releaseFirst.SetResult();
+        await first;
+        Clock.Advance(System.TimeSpan.FromMinutes(4) + System.TimeSpan.FromSeconds(1));
+
+        await Assert.ThrowsAnyAsync<SeatsioException>(() => Write(derived));
+
+        Assert.Equal(2, Handler.Count);
+    }
+
     private async Task UntilSent(int count)
     {
         while (Handler.Count < count)

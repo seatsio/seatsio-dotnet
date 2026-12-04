@@ -69,9 +69,21 @@ internal sealed class WriteCall
         _keyHistory?.Done(_ownWindow);
     }
 
+    // A write that may have run is only resent while no answer since it started said a key was ignored: such an
+    // answer withdraws the route trust that allowed the retry, whether it came during the backoff or as this
+    // write's own retryable answer.
     public bool MayRetryAfter(TimeSpan delay)
     {
+        if (MayHaveRun && _state.IgnoredCount != _ignoredCountAtStart)
+        {
+            return false;
+        }
+
         var window = Window;
         return (!MayHaveRun && window == _ownWindow) || window.IsOpenAfter(delay);
     }
+
+    // The window a client derived from this write's exception must keep: set when this write may have run, or
+    // when an earlier write with the same chosen key bounds it, even if this write's own outcome is known.
+    public bool WindowBoundsTheKey => MayHaveRun || Window != _ownWindow;
 }

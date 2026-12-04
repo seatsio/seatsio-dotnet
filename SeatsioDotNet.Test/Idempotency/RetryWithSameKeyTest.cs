@@ -45,6 +45,19 @@ public class RetryWithSameKeyTest : IdempotencyTestBase
     }
 
     [Fact]
+    public async Task AClientDerivedFromA429ThatDidNotRunDoesNotTreatItsWritesAsMayHaveRun()
+    {
+        Client.SetMaxRetries(0);
+        Handler.Then(HttpStatusCode.TooManyRequests, FakeHandler.Errors("RATE_LIMIT_EXCEEDED"));
+        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Write());
+        Handler.Then(HttpStatusCode.BadRequest, FakeHandler.Errors("INVALID"));
+
+        var second = await Assert.ThrowsAnyAsync<SeatsioException>(() => Write(Client.WithIdempotencyKey(e)));
+
+        Assert.False(second.OutcomeIsUnknown);
+    }
+
+    [Fact]
     public async Task ReusesTheKeyOfTheOriginalRequest()
     {
         var e = await UnknownOutcomeOnHonoringRoute();

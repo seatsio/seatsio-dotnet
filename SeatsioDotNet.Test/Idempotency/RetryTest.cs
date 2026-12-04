@@ -192,6 +192,47 @@ public class RetryTest : IdempotencyTestBase
     }
 
     [Fact]
+    public async Task AWriteThatMayHaveRunIsNotRetriedWhenAnIgnoredAnswerArrivesDuringTheBackoff()
+    {
+        Handler.Then(HttpStatusCode.OK, "{}", FakeHandler.Status("executed"));
+        await Write();
+        Handler.ThenThrow(FakeHandler.ConnectionReset)
+            .Then(HttpStatusCode.OK, "{}", FakeHandler.Status("ignored"))
+            .Then(HttpStatusCode.OK, "{}", FakeHandler.Status("replayed"));
+        var answeredDuringBackoff = false;
+        Clock.BeforeSleep = async _ =>
+        {
+            if (!answeredDuringBackoff)
+            {
+                answeredDuringBackoff = true;
+                await Client.Events.CreateAsync("chartKey");
+            }
+        };
+
+        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Write());
+
+        Assert.Equal(3, Handler.Count);
+        Assert.True(e.OutcomeIsUnknown);
+        Assert.False(e.IsSafeToRetryWithSameKey);
+    }
+
+    [Fact]
+    public async Task AWriteThatMayHaveRunIsNotRetriedAfterARetryableAnswerSaysTheKeyWasIgnored()
+    {
+        Handler.Then(HttpStatusCode.OK, "{}", FakeHandler.Status("executed"));
+        await Write();
+        Handler.ThenThrow(FakeHandler.ConnectionReset)
+            .Then(HttpStatusCode.TooManyRequests, FakeHandler.Errors("RATE_LIMIT_EXCEEDED"), FakeHandler.Status("ignored"))
+            .Then(HttpStatusCode.OK, "{}", FakeHandler.Status("replayed"));
+
+        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Write());
+
+        Assert.Equal(3, Handler.Count);
+        Assert.True(e.OutcomeIsUnknown);
+        Assert.False(e.IsSafeToRetryWithSameKey);
+    }
+
+    [Fact]
     public async Task ACancellationDuringTheBackoffStopsRetryingAndThrowsTheLastError()
     {
         using var cts = new CancellationTokenSource();

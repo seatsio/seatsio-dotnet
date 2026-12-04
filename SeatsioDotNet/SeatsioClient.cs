@@ -78,7 +78,7 @@ namespace SeatsioDotNet
                 throw new ArgumentException("Retrying with the idempotency key of this exception is not safe: the request could execute twice.", exception);
             }
 
-            return new SeatsioClient(RestClient.Derive(exception.IdempotencyKey!.Value, exception.IdempotencyKeyWindow));
+            return new SeatsioClient(RestClient.Derive(exception.IdempotencyKey!.Value, exception.WindowToInherit));
         }
 
         public SeatsioClient SetMaxRetries(int maxRetries)

@@ -43,6 +43,12 @@ public class SeatsioException : Exception
 
     public IdempotencyKeyWindow IdempotencyKeyWindow => OutcomeIsUnknown ? _window : null;
 
+    internal bool WindowBoundsTheKey { private get; set; }
+
+    // The window a client derived with WithIdempotencyKey(exception) inherits. It can be set when the outcome is
+    // known: an earlier write with the same chosen key may still bound the key.
+    internal IdempotencyKeyWindow WindowToInherit => OutcomeIsUnknown || WindowBoundsTheKey ? _window : null;
+
     private static string ExceptionMessage(List<SeatsioApiError> errors)
     {
         return String.Join(", ", errors.Select(x => x.Message)) + ".";

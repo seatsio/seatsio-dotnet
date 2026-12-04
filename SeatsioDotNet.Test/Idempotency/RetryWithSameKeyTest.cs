@@ -145,6 +145,20 @@ public class RetryWithSameKeyTest : IdempotencyTestBase
     }
 
     [Fact]
+    public async Task AReusedAnswerOnAClientMadeFromAnExceptionHasAKnownOutcome()
+    {
+        var e = await UnknownOutcomeOnHonoringRoute();
+        Handler.Then(HttpStatusCode.UnprocessableEntity, FakeHandler.Errors("IDEMPOTENCY_KEY_REUSED"), FakeHandler.Status("reused"));
+
+        var reused = await Assert.ThrowsAnyAsync<SeatsioException>(() => Write(Client.WithIdempotencyKey(e)));
+
+        Assert.True(reused.IdempotencyKeyHonored);
+        Assert.False(reused.OutcomeIsUnknown);
+        Assert.False(reused.IsSafeToRetryWithSameKey);
+        Assert.Null(reused.IdempotencyKeyWindow);
+    }
+
+    [Fact]
     public async Task A429IsNotSafeToRetryWhenAnEarlierAttemptMayHaveRunOnARouteNotKnownToHonorKeys()
     {
         Client.SetMaxRetries(1);

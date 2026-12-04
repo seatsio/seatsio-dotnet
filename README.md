@@ -276,11 +276,13 @@ A `SeatsioException` tells you whether the request may have been executed:
 
 `Replayed` is `true` when the server answered with the stored result of an earlier attempt with the same key.
 
-You can also choose the key yourself. Every write made through the returned client sends it; the original client is unchanged:
+You can also choose the key yourself. Every write made through the returned client sends it, and the original client keeps sending a new key for each write:
 
 ```csharp
 var keyedClient = client.WithIdempotencyKey(Guid.NewGuid());
 ```
+
+A client returned by `WithIdempotencyKey` shares its maximum number of retries with the original client: calling `SetMaxRetries` on either one changes it for both.
 
 ## Using a custom HttpClient
 

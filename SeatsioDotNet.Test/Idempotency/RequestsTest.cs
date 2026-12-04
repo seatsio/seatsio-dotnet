@@ -116,6 +116,25 @@ public class RequestsTest : IdempotencyTestBase
     }
 
     [Fact]
+    public async Task AnIgnoredStatusOnARedirectedWriteDistrustsEveryRoute()
+    {
+        Handler.Then(HttpStatusCode.OK, "{}", FakeHandler.Status("executed"));
+        await Write();
+        Handler.Then(r =>
+        {
+            r.RequestUri = new Uri(BaseUrl + "/elsewhere");
+            var response = FakeHandler.Json(HttpStatusCode.OK, "{}");
+            FakeHandler.Status("ignored")(response);
+            return response;
+        });
+
+        await Assert.ThrowsAnyAsync<SeatsioException>(() => Write());
+
+        Assert.Equal(1, Client.SharedIdempotencyState.IgnoredCount);
+        Assert.False(Client.SharedIdempotencyState.HonorsKeys("POST /charts"));
+    }
+
+    [Fact]
     public async Task AReadRedirectedByTheHttpClientSucceeds()
     {
         Handler.Then(r =>
@@ -200,6 +219,22 @@ public class RequestsBypassTest : IdempotencyTestBase
         await restClient.ExecuteAsync(new RestRequest("/charts", Method.Post));
 
         Assert.Equal(1, interceptor.Count);
+    }
+
+    [Fact]
+    public async Task InterceptorsRunOncePerAttempt()
+    {
+        Handler.Then(HttpStatusCode.TooManyRequests).Then(HttpStatusCode.TooManyRequests).Then(HttpStatusCode.OK);
+        var clientInterceptor = new CountingInterceptor();
+        var requestInterceptor = new CountingInterceptor();
+        var restClient = NewRestClient(new RestClientOptions(BaseUrl) { Interceptors = { clientInterceptor } });
+        var request = new RestRequest("/charts", Method.Post) { Interceptors = new List<Interceptor> { requestInterceptor } };
+
+        await restClient.ExecuteAsync(request);
+
+        Assert.Equal(3, Handler.Count);
+        Assert.Equal(3, clientInterceptor.Count);
+        Assert.Equal(3, requestInterceptor.Count);
     }
 
     [Theory]

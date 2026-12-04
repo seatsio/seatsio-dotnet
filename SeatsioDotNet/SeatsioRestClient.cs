@@ -99,9 +99,11 @@ public class SeatsioRestClient : RestClient, IRestClient
         AddMissingDefaultParameters(request, innerClient);
         var key = call != null ? (Guid?) Guid.Parse(request.Parameters.TryFind(IdempotencyKeyHeader)!.Value!.ToString()!) : null;
         var start = State.Clock.Elapsed;
+        var callerInterceptors = request.Interceptors?.ToList();
 
         for (var retryCount = 0;; retryCount++)
         {
+            request.Interceptors = callerInterceptors?.ToList();
             var response = await innerClient.ExecuteAsync(request, cancellationToken);
 
             if ((int) response.StatusCode == 0)
@@ -128,6 +130,9 @@ public class SeatsioRestClient : RestClient, IRestClient
                 return response;
             }
 
+            var status = ResponseInspection.Status(response);
+            call?.Answered(response, status);
+
             if (call != null && WasRedirected(request, response))
             {
                 call.Redirected();
@@ -135,9 +140,6 @@ public class SeatsioRestClient : RestClient, IRestClient
                     request.Method + " " + DescribeUrl(request), response.ResponseUri, key, call.Window));
                 return response;
             }
-
-            var status = ResponseInspection.Status(response);
-            call?.Answered(response, status);
 
             if (!ResponseInspection.IsRetryable(response) ||
                 !await WaitBeforeRetry(retryCount, call, null, ResponseInspection.RetryAfter(response), cancellationToken))

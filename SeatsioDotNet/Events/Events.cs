@@ -63,7 +63,7 @@ public class Events
 
         if (p.PriceModifiers != null)
         {
-            requestBody.Add("priceModifiers", p.PriceModifiers);
+            requestBody.Add("priceModifiers", p.PriceModifiers.Select(pm => pm.AsDictionary()).ToList());
         }
 
         if (p.ObjectPriceModifiers != null)
@@ -125,7 +125,7 @@ public class Events
 
             if (param.PriceModifiers != null)
             {
-                e.Add("priceModifiers", param.PriceModifiers);
+                e.Add("priceModifiers", param.PriceModifiers.Select(pm => pm.AsDictionary()).ToList());
             }
 
             if (param.ObjectPriceModifiers != null)
@@ -187,7 +187,7 @@ public class Events
 
         if (p.PriceModifiers != null)
         {
-            requestBody.Add("priceModifiers", p.PriceModifiers);
+            requestBody.Add("priceModifiers", p.PriceModifiers.Select(pm => pm.AsDictionary()).ToList());
         }
 
         if (p.ObjectPriceModifiersSet)

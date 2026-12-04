@@ -1,4 +1,4 @@
-using System.Text.Json.Serialization;
+using System.Collections.Generic;
 
 namespace SeatsioDotNet.Events;
 
@@ -6,8 +6,6 @@ public class PriceModifier
 {
     public string Key { get; set; }
     public string Name { get; set; }
-
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string Color { get; set; }
 
     public PriceModifier()
@@ -19,6 +17,22 @@ public class PriceModifier
         Key = key;
         Name = name;
         Color = color;
+    }
+
+    public Dictionary<string, object> AsDictionary()
+    {
+        var dictionary = new Dictionary<string, object>
+        {
+            {"key", Key},
+            {"name", Name}
+        };
+
+        if (Color != null)
+        {
+            dictionary.Add("color", Color);
+        }
+
+        return dictionary;
     }
 
     public override bool Equals(object obj)

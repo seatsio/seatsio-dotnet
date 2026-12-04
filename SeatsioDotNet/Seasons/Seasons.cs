@@ -75,7 +75,7 @@ public class Seasons
 
         if (priceModifiers != null)
         {
-            requestBody.Add("priceModifiers", priceModifiers);
+            requestBody.Add("priceModifiers", priceModifiers.Select(pm => pm.AsDictionary()).ToList());
         }
 
         if (objectPriceModifiers != null)
@@ -123,7 +123,7 @@ public class Seasons
 
         if (p.PriceModifiers != null)
         {
-            requestBody.Add("priceModifiers", p.PriceModifiers);
+            requestBody.Add("priceModifiers", p.PriceModifiers.Select(pm => pm.AsDictionary()).ToList());
         }
 
         if (p.ObjectPriceModifiersSet)

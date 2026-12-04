@@ -118,6 +118,26 @@ public class EventReports
         return await FetchReport("byCategoryKey", eventKey, categoryKey, cancellationToken);
     }
 
+    public async Task<Dictionary<string, IEnumerable<EventObjectInfo>>> ByPriceModifierAsync(string eventKey, CancellationToken cancellationToken = default)
+    {
+        return await FetchReportAsync("byPriceModifier", eventKey, cancellationToken);
+    }
+
+    public async Task<Dictionary<string, EventReportSummaryItem>> SummaryByPriceModifierAsync(string eventKey, CancellationToken cancellationToken = default)
+    {
+        return await FetchSummaryReport("byPriceModifier", eventKey, cancellationToken);
+    }
+
+    public async Task<Dictionary<string, EventReportDeepSummaryItem>> DeepSummaryByPriceModifierAsync(string eventKey, CancellationToken cancellationToken = default)
+    {
+        return await FetchDeepSummaryReport("byPriceModifier", eventKey, cancellationToken);
+    }
+
+    public async Task<IEnumerable<EventObjectInfo>> ByPriceModifierAsync(string eventKey, string priceModifierKey, CancellationToken cancellationToken = default)
+    {
+        return await FetchReport("byPriceModifier", eventKey, priceModifierKey, cancellationToken);
+    }
+
     public async Task<Dictionary<string, IEnumerable<EventObjectInfo>>> ByOrderIdAsync(string eventKey, CancellationToken cancellationToken = default)
     {
         return await FetchReportAsync("byOrderId", eventKey, cancellationToken);

@@ -30,15 +30,19 @@ public class SeatsioClientTest
     protected readonly Workspace Workspace;
     protected readonly SeatsioClient Client;
 
-    protected SeatsioClientTest()
+    protected SeatsioClientTest() : this(null)
     {
-        TestCompany testCompany = CreateTestCompany();
+    }
+
+    protected SeatsioClientTest(object createTestCompanyRequest)
+    {
+        TestCompany testCompany = CreateTestCompany(createTestCompanyRequest);
         User = testCompany.admin;
         Workspace = testCompany.Workspace;
         Client = CreateSeatsioClient(User.SecretKey);
     }
 
-    private TestCompany CreateTestCompany()
+    private TestCompany CreateTestCompany(object createTestCompanyRequest)
     {
         var options = new RestClientOptions(BaseUrl)
         {
@@ -46,6 +50,10 @@ public class SeatsioClientTest
         };
         var restClient = new RestClient(options);
         var request = new RestRequest("/system/private/create-test-company", Method.Post);
+        if (createTestCompanyRequest != null)
+        {
+            request.AddJsonBody(createTestCompanyRequest);
+        }
         return RestUtil.AssertOk(restClient.Execute<TestCompany>(request));
     }
 

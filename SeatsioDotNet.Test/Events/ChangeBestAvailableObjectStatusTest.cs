@@ -242,4 +242,17 @@ public class ChangeBestAvailableObjectStatusTest : SeatsioClientTest
 
         Assert.IsNotType<BestAvailableObjectsNotFoundException>(exception);
     }
+
+    [Fact]
+    public async Task PriceModifiers()
+    {
+        var chartKey = CreateTestChart();
+        var evnt = await Client.Events.CreateAsync(chartKey, new CreateEventParams()
+            .WithPriceModifiers(new[] {new PriceModifier("gold", "Gold")})
+            .WithObjectPriceModifiers(new Dictionary<string, string> {{"C-1", "gold"}, {"C-2", "gold"}}));
+
+        var bestAvailableResult = await Client.Events.ChangeObjectStatusAsync(evnt.Key, new BestAvailable(2, priceModifiers: new[] {"gold"}), "foo");
+
+        Assert.Equal(new[] {"C-1", "C-2"}, bestAvailableResult.Objects);
+    }
 }

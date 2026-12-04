@@ -12,6 +12,8 @@ public class CreateEventParams
     public TableBookingConfig TableBookingConfig { get; set; }
     public Dictionary<string, object> ObjectCategories { get; set; }
     public Category[] Categories { get; set; }
+    public PriceModifier[] PriceModifiers { get; set; }
+    public Dictionary<string, string> ObjectPriceModifiers { get; set; }
     public List<Channel> Channels { get; set; }
     public ForSaleConfig ForSaleConfig { get; set; }
 
@@ -36,6 +38,18 @@ public class CreateEventParams
     public CreateEventParams WithCategories(Category[] categories)
     {
         Categories = categories;
+        return this;
+    }
+
+    public CreateEventParams WithPriceModifiers(PriceModifier[] priceModifiers)
+    {
+        PriceModifiers = priceModifiers;
+        return this;
+    }
+
+    public CreateEventParams WithObjectPriceModifiers(Dictionary<string, string> objectPriceModifiers)
+    {
+        ObjectPriceModifiers = objectPriceModifiers;
         return this;
     }
 

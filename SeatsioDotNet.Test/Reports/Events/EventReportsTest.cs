@@ -523,4 +523,48 @@ public class EventReportsTest : SeatsioClientTest
     {
         return report.First(item => item.Label == label);
     }
+
+    [Fact]
+    public async Task ReportItemPriceModifier()
+    {
+        var chartKey = CreateTestChart();
+        var evnt = await CreateEventWithPriceModifiers(chartKey);
+
+        var report = await Client.EventReports.ByLabelAsync(evnt.Key);
+
+        Assert.Equal("gold", report["A-1"].First().PriceModifierKey);
+        Assert.Equal("Gold", report["A-1"].First().PriceModifierName);
+        Assert.Null(report["A-3"].First().PriceModifierKey);
+    }
+
+    [Fact]
+    public async Task ByPriceModifier()
+    {
+        var chartKey = CreateTestChart();
+        var evnt = await CreateEventWithPriceModifiers(chartKey);
+
+        var report = await Client.EventReports.ByPriceModifierAsync(evnt.Key);
+
+        Assert.Equal(new[] {"A-1"}, report["gold"].Select(o => o.Label));
+        Assert.Equal(new[] {"A-2"}, report["aisle"].Select(o => o.Label));
+        Assert.Equal(32, report[NoPriceModifier].Count());
+    }
+
+    [Fact]
+    public async Task BySpecificPriceModifier()
+    {
+        var chartKey = CreateTestChart();
+        var evnt = await CreateEventWithPriceModifiers(chartKey);
+
+        var report = await Client.EventReports.ByPriceModifierAsync(evnt.Key, "gold");
+
+        Assert.Equal(new[] {"A-1"}, report.Select(o => o.Label));
+    }
+
+    private async Task<Event> CreateEventWithPriceModifiers(string chartKey)
+    {
+        return await Client.Events.CreateAsync(chartKey, new CreateEventParams()
+            .WithPriceModifiers(new[] {new PriceModifier("gold", "Gold"), new PriceModifier("aisle", "Aisle")})
+            .WithObjectPriceModifiers(new Dictionary<string, string> {{"A-1", "gold"}, {"A-2", "aisle"}}));
+    }
 }

@@ -61,6 +61,16 @@ public class Events
             requestBody.Add("categories", p.Categories);
         }
 
+        if (p.PriceModifiers != null)
+        {
+            requestBody.Add("priceModifiers", p.PriceModifiers.Select(pm => pm.AsDictionary()).ToList());
+        }
+
+        if (p.ObjectPriceModifiers != null)
+        {
+            requestBody.Add("objectPriceModifiers", p.ObjectPriceModifiers);
+        }
+
         if (p.Channels != null)
         {
             requestBody.Add("channels", p.Channels.Select(c => c.ToJsonObject()).ToList());
@@ -113,6 +123,16 @@ public class Events
                 e.Add("categories", param.Categories);
             }
 
+            if (param.PriceModifiers != null)
+            {
+                e.Add("priceModifiers", param.PriceModifiers.Select(pm => pm.AsDictionary()).ToList());
+            }
+
+            if (param.ObjectPriceModifiers != null)
+            {
+                e.Add("objectPriceModifiers", param.ObjectPriceModifiers);
+            }
+
             if (param.Channels != null)
             {
                 e.Add("channels", param.Channels.Select(c => c.ToJsonObject()).ToList());
@@ -163,6 +183,16 @@ public class Events
         if (p.Categories != null)
         {
             requestBody.Add("categories", p.Categories);
+        }
+
+        if (p.PriceModifiers != null)
+        {
+            requestBody.Add("priceModifiers", p.PriceModifiers.Select(pm => pm.AsDictionary()).ToList());
+        }
+
+        if (p.ObjectPriceModifiersSet)
+        {
+            requestBody.Add("objectPriceModifiers", p.ObjectPriceModifiers);
         }
 
         if (p.IsInThePast != null)

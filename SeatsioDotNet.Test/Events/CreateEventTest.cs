@@ -137,4 +137,30 @@ public class CreateEventTest : SeatsioClientTest
 
         Assert.Equivalent(forSaleConfig, evnt.ForSaleConfig);
     }
+
+    [Fact]
+    public async Task PriceModifiersCanBePassedIn()
+    {
+        var chartKey = CreateTestChart();
+        var priceModifiers = new[] {new PriceModifier("gold", "Gold", "#FFD700"), new PriceModifier("aisle", "Aisle")};
+        var objectPriceModifiers = new Dictionary<string, string> {{"A-1", "gold"}, {"A-2", "aisle"}};
+
+        var evnt = await Client.Events.CreateAsync(chartKey, new CreateEventParams().WithPriceModifiers(priceModifiers).WithObjectPriceModifiers(objectPriceModifiers));
+
+        Assert.Equal(new PriceModifier("gold", "Gold", "#FFD700"), evnt.PriceModifiers[0]);
+        Assert.Equal("aisle", evnt.PriceModifiers[1].Key);
+        Assert.Equal("Aisle", evnt.PriceModifiers[1].Name);
+        Assert.NotNull(evnt.PriceModifiers[1].Color);
+        Assert.Equal(objectPriceModifiers, evnt.ObjectPriceModifiers);
+    }
+
+    [Fact]
+    public async Task PriceModifiersAreEmptyByDefault()
+    {
+        var chartKey = CreateTestChart();
+
+        var evnt = await Client.Events.CreateAsync(chartKey);
+
+        Assert.Empty(evnt.PriceModifiers);
+    }
 }

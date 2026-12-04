@@ -12,6 +12,20 @@ public class UpdateEventParams
     public TableBookingConfig TableBookingConfig { get; set; }
     public Dictionary<string, object> ObjectCategories { get; set; }
     public Category[] Categories { get; set; }
+    public PriceModifier[] PriceModifiers { get; set; }
+    private Dictionary<string, string> _objectPriceModifiers;
+
+    public Dictionary<string, string> ObjectPriceModifiers
+    {
+        get => _objectPriceModifiers;
+        set
+        {
+            _objectPriceModifiers = value;
+            ObjectPriceModifiersSet = true;
+        }
+    }
+
+    internal bool ObjectPriceModifiersSet { get; private set; }
     public bool? IsInThePast { get; set; }
 
     public UpdateEventParams WithKey(string key)
@@ -35,6 +49,18 @@ public class UpdateEventParams
     public UpdateEventParams WithCategories(Category[] categories)
     {
         Categories = categories;
+        return this;
+    }
+
+    public UpdateEventParams WithPriceModifiers(PriceModifier[] priceModifiers)
+    {
+        PriceModifiers = priceModifiers;
+        return this;
+    }
+
+    public UpdateEventParams WithObjectPriceModifiers(Dictionary<string, string> objectPriceModifiers)
+    {
+        ObjectPriceModifiers = objectPriceModifiers;
         return this;
     }
 

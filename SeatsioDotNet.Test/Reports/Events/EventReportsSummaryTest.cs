@@ -215,4 +215,21 @@ public class EventReportsSummaryTest : SeatsioClientTest
         Assert.Equal(new() {{"9", 2}}, report["channelKey1"].byCategoryKey);
         Assert.Equal(new() {{Available, 2}}, report["channelKey1"].byAvailability);
     }
+
+    [Fact]
+    public async Task SummaryByPriceModifier()
+    {
+        var chartKey = CreateTestChart();
+        var evnt = await Client.Events.CreateAsync(chartKey, new CreateEventParams()
+            .WithPriceModifiers(new[] {new PriceModifier("gold", "Gold")})
+            .WithObjectPriceModifiers(new Dictionary<string, string> {{"A-1", "gold"}, {"A-2", "gold"}}));
+        await Client.Events.BookAsync(evnt.Key, new[] {new ObjectProperties("A-1")});
+
+        var report = await Client.EventReports.SummaryByPriceModifierAsync(evnt.Key);
+
+        Assert.Equal(2, report["gold"].Count);
+        Assert.Equal(new() {{Booked, 1}, {Free, 1}}, report["gold"].byStatus);
+        Assert.Equal(new() {{"9", 2}}, report["gold"].byCategoryKey);
+        Assert.Equal(230, report[NoPriceModifier].Count);
+    }
 }

@@ -124,14 +124,22 @@ namespace SeatsioDotNet
     }
 }
 
-[Obsolete("SeatsioMessageHandler no longer retries and ignores maxRetries. Retries are built into SeatsioClient, " +
-          "whatever HttpClient it uses: set their number with SeatsioClient.SetMaxRetries(n), and pass an HttpClient " +
-          "whose handler has AllowAutoRedirect = false.", true)]
+[Obsolete("Retries are built into SeatsioClient, whatever HttpClient it uses: set their number with " +
+          "SeatsioClient.SetMaxRetries(n), and pass an HttpClient whose handler has AllowAutoRedirect = false and a ConnectTimeout.")]
 public class SeatsioMessageHandler : HttpClientHandler
 {
+    private readonly int _maxRetries;
+
     public SeatsioMessageHandler(int maxRetries)
     {
+        _maxRetries = maxRetries;
         AllowAutoRedirect = false;
+    }
+
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        HandlerMaxRetries.Report(_maxRetries);
+        return base.SendAsync(request, cancellationToken);
     }
 }
 

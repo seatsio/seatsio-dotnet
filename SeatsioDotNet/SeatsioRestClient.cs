@@ -99,6 +99,7 @@ public class SeatsioRestClient : RestClient, IRestClient
         var key = call != null ? (Guid?) Guid.Parse(request.Parameters.TryFind(IdempotencyKeyHeader)!.Value!.ToString()!) : null;
         var start = State.Clock.Elapsed;
         var callerInterceptors = request.Interceptors?.ToList();
+        var handlerMaxRetries = HandlerMaxRetries.StartCall();
 
         for (var retryCount = 0;; retryCount++)
         {
@@ -112,7 +113,7 @@ public class SeatsioRestClient : RestClient, IRestClient
                 {
                     var mayRetry = (call?.MayRetryAfterTransportFailure(neverSent) ?? neverSent) && !RejectedBeforeSending(response.ErrorException);
                     TimeSpan? deadline = neverSent ? start + NeverSentRetryWindow : null;
-                    if (mayRetry && await WaitBeforeRetry(retryCount, call, deadline, TimeSpan.Zero, cancellationToken))
+                    if (mayRetry && await WaitBeforeRetry(retryCount, State.MaxRetriesFor(handlerMaxRetries), call, deadline, TimeSpan.Zero, cancellationToken))
                     {
                         continue;
                     }
@@ -141,7 +142,7 @@ public class SeatsioRestClient : RestClient, IRestClient
             }
 
             if (!ResponseInspection.IsRetryable(response) ||
-                !await WaitBeforeRetry(retryCount, call, null, ResponseInspection.RetryAfter(response), cancellationToken))
+                !await WaitBeforeRetry(retryCount, State.MaxRetriesFor(handlerMaxRetries), call, null, ResponseInspection.RetryAfter(response), cancellationToken))
             {
                 var statusCode = (int) response.StatusCode;
                 if (statusCode < 200 || statusCode >= 300)
@@ -202,10 +203,10 @@ public class SeatsioRestClient : RestClient, IRestClient
         return DefaultParameters.Where(parameter => collections.All(c => c.TryFind(parameter.Name!) == null));
     }
 
-    private async Task<bool> WaitBeforeRetry(int retryCount, WriteCall call, TimeSpan? deadline, TimeSpan retryAfter,
+    private async Task<bool> WaitBeforeRetry(int retryCount, int maxRetries, WriteCall call, TimeSpan? deadline, TimeSpan retryAfter,
         CancellationToken cancellationToken)
     {
-        if (retryCount >= State.MaxRetries)
+        if (retryCount >= maxRetries)
         {
             return false;
         }

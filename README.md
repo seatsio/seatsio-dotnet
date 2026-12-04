@@ -307,6 +307,6 @@ The client sends idempotency keys and retries requests with a custom `HttpClient
 - It must not follow redirects automatically (`AllowAutoRedirect = false`, which is not the .NET default): the client follows redirects itself for reads, and must not follow them for writes. A write that the handler redirected anyway fails with a `SeatsioException` whose `OutcomeIsUnknown` is `true`.
 - It needs a `ConnectTimeout` shorter than the 10-second request timeout (the .NET default is infinite). It covers the TLS handshake too. Without one, a connection attempt that hangs ends as a request timeout: the client can't tell that the request never reached the server, so it doesn't retry it, and reports a write as `OutcomeIsUnknown`.
 
-`SeatsioMessageHandler` is obsolete, and code that uses it no longer compiles: it would not retry, and would ignore its `maxRetries` argument. Use `SetMaxRetries` instead, and a `SocketsHttpHandler` set up as above.
+`SeatsioMessageHandler` is obsolete, but code that uses it still works. It no longer retries by itself: the client retries up to the handler's `maxRetries` times instead, unless you call `SetMaxRetries`, which wins. It does not follow redirects, but it has no `ConnectTimeout`, so prefer a `SocketsHttpHandler` set up as above, with `SetMaxRetries` for the number of retries.
 
 If you add your own retry logic on top, turn the built-in retries off with `SetMaxRetries(0)`, or the two multiply. There's an example in [CustomHttpClientTest.cs](SeatsioDotNet.Test/CustomHttpClientTest.cs).

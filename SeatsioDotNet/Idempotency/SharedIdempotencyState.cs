@@ -11,6 +11,7 @@ internal sealed class SharedIdempotencyState
     private readonly LinkedList<KeyValuePair<string, bool>> _accessOrder = new();
     private long _ignoredCount;
     private volatile int _maxRetries;
+    private volatile bool _maxRetriesSetByCaller;
 
     public SharedIdempotencyState(int maxRetries, IRetryClock clock)
     {
@@ -23,8 +24,15 @@ internal sealed class SharedIdempotencyState
     public int MaxRetries
     {
         get => _maxRetries;
-        set => _maxRetries = value;
+        set
+        {
+            _maxRetries = value;
+            _maxRetriesSetByCaller = true;
+        }
     }
+
+    public int MaxRetriesFor(HandlerMaxRetries handler) =>
+        _maxRetriesSetByCaller ? _maxRetries : handler.Value ?? _maxRetries;
 
     public long IgnoredCount
     {

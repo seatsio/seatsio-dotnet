@@ -176,15 +176,6 @@ public class RequestsTest : IdempotencyTestBase
     }
 
     [Fact]
-    public void UsingTheObsoleteSeatsioMessageHandlerFailsToCompile()
-    {
-        var type = typeof(SeatsioClient).Assembly.GetType("SeatsioMessageHandler")!;
-        var obsolete = (ObsoleteAttribute) Attribute.GetCustomAttribute(type, typeof(ObsoleteAttribute))!;
-
-        Assert.True(obsolete.IsError);
-    }
-
-    [Fact]
     public async Task ReadsFollowRedirects()
     {
         Handler.Then(HttpStatusCode.Found, null, r => r.Headers.Location = new Uri(BaseUrl + "/elsewhere"))

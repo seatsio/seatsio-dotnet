@@ -13,8 +13,6 @@ public class CreateSeasonParams
     public TableBookingConfig TableBookingConfig { get; set; }
     public Dictionary<string, object> ObjectCategories { get; set; }
     public Category[] Categories { get; set; }
-    public PriceModifier[] PriceModifiers { get; set; }
-    public Dictionary<string, string> ObjectPriceModifiers { get; set; }
     public List<Channel> Channels { get; set; }
     public ForSaleConfig ForSaleConfig { get; set; }
     public bool? ForSalePropagated { get; set; }
@@ -40,18 +38,6 @@ public class CreateSeasonParams
     public CreateSeasonParams WithCategories(Category[] categories)
     {
         Categories = categories;
-        return this;
-    }
-
-    public CreateSeasonParams WithPriceModifiers(PriceModifier[] priceModifiers)
-    {
-        PriceModifiers = priceModifiers;
-        return this;
-    }
-
-    public CreateSeasonParams WithObjectPriceModifiers(Dictionary<string, string> objectPriceModifiers)
-    {
-        ObjectPriceModifiers = objectPriceModifiers;
         return this;
     }
 

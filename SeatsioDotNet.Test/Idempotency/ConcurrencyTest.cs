@@ -39,6 +39,61 @@ public class ConcurrencyTest : IdempotencyTestBase
         Assert.Equal(10, Client.SharedIdempotencyState.IgnoredCount);
     }
 
+    [Fact]
+    public async Task AChosenKeyKeepsTheWindowOfTheEarliestWriteWhenALaterOneIsAnsweredFirst()
+    {
+        var keyedClient = Client.WithIdempotencyKey(System.Guid.NewGuid());
+        var releaseFirst = new TaskCompletionSource();
+        Handler.Then(_ =>
+        {
+            releaseFirst.Task.Wait();
+            return Answer("executed");
+        }).Then(_ => Answer("executed"));
+
+        var first = Task.Run(() => Write(keyedClient));
+        await UntilSent(1);
+        Clock.Advance(System.TimeSpan.FromMinutes(1));
+        await Write(keyedClient);
+        releaseFirst.SetResult();
+        await first;
+        Clock.Advance(System.TimeSpan.FromMinutes(4) + System.TimeSpan.FromSeconds(30));
+
+        await Assert.ThrowsAsync<SeatsioException>(() => Write(keyedClient));
+
+        Assert.Equal(2, Handler.Count);
+    }
+
+    [Fact]
+    public async Task AChosenKeyDoesNotRetryAfterTheWindowOfAnEarlierWriteStillInFlight()
+    {
+        var keyedClient = Client.WithIdempotencyKey(System.Guid.NewGuid());
+        var releaseFirst = new TaskCompletionSource();
+        Handler.Then(_ =>
+        {
+            releaseFirst.Task.Wait();
+            return Answer("executed");
+        }).Then(HttpStatusCode.TooManyRequests).Then(_ => Answer("replayed"));
+
+        var first = Task.Run(() => Write(keyedClient));
+        await UntilSent(1);
+        Clock.Advance(System.TimeSpan.FromMinutes(5) - System.TimeSpan.FromMilliseconds(100));
+        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Write(keyedClient));
+        releaseFirst.SetResult();
+        await first;
+
+        Assert.Equal(2, Handler.Count);
+        Clock.Advance(System.TimeSpan.FromMilliseconds(200));
+        Assert.False(e.IsSafeToRetryWithSameKey);
+    }
+
+    private async Task UntilSent(int count)
+    {
+        while (Handler.Count < count)
+        {
+            await Task.Delay(5);
+        }
+    }
+
     private Task UpdateChartsConcurrently(int count)
     {
         return Task.WhenAll(Enumerable.Range(0, count).Select(i => Task.Run(() => Client.Charts.UpdateAsync("chart-" + i, "name"))));

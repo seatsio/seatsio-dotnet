@@ -69,6 +69,25 @@ public class ConnectionFailureTest : IdempotencyTestBase
     }
 
     [Fact]
+    public async Task ANeverSentRetryIsNotSentWhenTheBackoffEndsLateAfterThirtySeconds()
+    {
+        Handler.Then(_ =>
+        {
+            Clock.Advance(TimeSpan.FromSeconds(29));
+            throw FakeHandler.ConnectionRefused();
+        }).Then(HttpStatusCode.OK);
+        Clock.BeforeSleep = _ =>
+        {
+            Clock.Advance(TimeSpan.FromSeconds(5));
+            return Task.CompletedTask;
+        };
+
+        await Assert.ThrowsAnyAsync<SeatsioException>(() => Read());
+
+        Assert.Equal(1, Handler.Count);
+    }
+
+    [Fact]
     public async Task WritesThatMayHaveRunAreNotRetriedOnAnUnknownRoute()
     {
         Handler.ThenThrow(FakeHandler.ConnectionReset);

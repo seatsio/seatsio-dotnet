@@ -173,6 +173,25 @@ public class RetryTest : IdempotencyTestBase
     }
 
     [Fact]
+    public async Task ARetryIsNotSentWhenTheBackoffEndsLateAfterTheWindowClosed()
+    {
+        Handler.Then(HttpStatusCode.Conflict, FakeHandler.Errors("IDEMPOTENCY_KEY_IN_USE"),
+                r => Clock.Advance(TimeSpan.FromMinutes(5) - TimeSpan.FromSeconds(1)))
+            .Then(HttpStatusCode.OK);
+        Clock.BeforeSleep = _ =>
+        {
+            Clock.Advance(TimeSpan.FromSeconds(2));
+            return Task.CompletedTask;
+        };
+
+        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Write());
+
+        Assert.Equal(1, Handler.Count);
+        Assert.Single(Clock.Sleeps);
+        Assert.False(e.IsSafeToRetryWithSameKey);
+    }
+
+    [Fact]
     public async Task ACancellationDuringTheBackoffStopsRetryingAndThrowsTheLastError()
     {
         using var cts = new CancellationTokenSource();

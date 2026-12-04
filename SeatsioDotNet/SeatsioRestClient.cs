@@ -94,6 +94,18 @@ public class SeatsioRestClient : RestClient, IRestClient
     {
         Failures.Remove(request);
         var call = IsWrite(request.Method) ? PrepareWrite(request) : null;
+        try
+        {
+            return await ExecuteWithRetriesAsync(request, call, cancellationToken);
+        }
+        finally
+        {
+            call?.Finished();
+        }
+    }
+
+    private async Task<RestResponse> ExecuteWithRetriesAsync(RestRequest request, WriteCall call, CancellationToken cancellationToken)
+    {
         var innerClient = call != null ? _writeClient : _readClient;
         AddMissingDefaultParameters(request, innerClient);
         var key = call != null ? (Guid?) Guid.Parse(request.Parameters.TryFind(IdempotencyKeyHeader)!.Value!.ToString()!) : null;
@@ -131,16 +143,15 @@ public class SeatsioRestClient : RestClient, IRestClient
             }
 
             var status = ResponseInspection.Status(response);
-            call?.Answered(response, status);
-
             if (call != null && WasRedirected(request, response))
             {
-                call.Redirected();
+                call.Redirected(status);
                 Failures.AddOrUpdate(request, SeatsioException.FromRedirectedWrite(
                     request.Method + " " + DescribeUrl(request), response.ResponseUri, key, call.Window));
                 return response;
             }
 
+            call?.Answered(response, status);
             if (!ResponseInspection.IsRetryable(response) ||
                 !await WaitBeforeRetry(retryCount, State.MaxRetriesFor(handlerMaxRetries), call, null, ResponseInspection.RetryAfter(response), cancellationToken))
             {
@@ -231,13 +242,17 @@ public class SeatsioRestClient : RestClient, IRestClient
         try
         {
             await State.Clock.SleepAsync(delay, cancellationToken);
-            return true;
         }
         catch (OperationCanceledException)
         {
             return false;
         }
+
+        return MayStillRetry(call, deadline);
     }
+
+    private bool MayStillRetry(WriteCall call, TimeSpan? deadline) =>
+        (call == null || call.MayRetryAfter(TimeSpan.Zero)) && (deadline == null || State.Clock.Elapsed <= deadline);
 
     internal static bool IsWrite(Method method) => method is not (Method.Get or Method.Head or Method.Options);
 

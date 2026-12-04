@@ -8,6 +8,7 @@ internal sealed class WriteCall
     private readonly SharedIdempotencyState _state;
     private readonly long _ignoredCountAtStart;
     private readonly KeyHistory _keyHistory;
+    private readonly IdempotencyKeyWindow _ownWindow;
 
     public WriteCall(SharedIdempotencyState state, string route, KeyHistory keyHistory, IdempotencyKeyWindow inheritedWindow)
     {
@@ -15,12 +16,14 @@ internal sealed class WriteCall
         Route = route;
         _ignoredCountAtStart = state.IgnoredCount;
         _keyHistory = keyHistory;
-        Window = inheritedWindow ?? new IdempotencyKeyWindow(state.Clock);
+        _ownWindow = inheritedWindow ?? new IdempotencyKeyWindow(state.Clock);
         MayHaveRun = inheritedWindow != null;
+        _keyHistory?.Sending(_ownWindow);
     }
 
     public string Route { get; }
-    public IdempotencyKeyWindow Window { get; }
+    // The earliest window that bounds this write: its own, or that of an earlier write with the same chosen key.
+    public IdempotencyKeyWindow Window => _keyHistory?.EarliestWindowBounding(_ownWindow) ?? _ownWindow;
     public bool MayHaveRun { get; private set; }
 
     public bool RouteHonorsKeys => _state.HonorsKeys(Route);
@@ -33,14 +36,14 @@ internal sealed class WriteCall
         }
 
         MayHaveRun = true;
-        _keyHistory?.WriteMayHaveReachedServer(Window);
+        _keyHistory?.WriteMayHaveReachedServer(_ownWindow);
         return RouteHonorsKeys;
     }
 
     public void Answered(RestResponse response, IdempotencyKeyStatus? status)
     {
         _state.Remember(Route, status, _ignoredCountAtStart);
-        _keyHistory?.WriteMayHaveReachedServer(Window);
+        _keyHistory?.WriteMayHaveReachedServer(_ownWindow);
         var statusCode = (int) response.StatusCode;
         if (ResponseInspection.IsKeyInUse(response) || (statusCode >= 300 && statusCode < 400))
         {
@@ -48,10 +51,27 @@ internal sealed class WriteCall
         }
     }
 
-    public void Redirected()
+    // The status of a redirected write comes from the redirect's target, so it can take trust away from the
+    // route but never give it.
+    public void Redirected(IdempotencyKeyStatus? status)
     {
+        if (status == IdempotencyKeyStatus.Ignored)
+        {
+            _state.Remember(Route, status, _ignoredCountAtStart);
+        }
+
+        _keyHistory?.WriteMayHaveReachedServer(_ownWindow);
         MayHaveRun = true;
     }
 
-    public bool MayRetryAfter(TimeSpan delay) => !MayHaveRun || Window.IsOpenAfter(delay);
+    public void Finished()
+    {
+        _keyHistory?.Done(_ownWindow);
+    }
+
+    public bool MayRetryAfter(TimeSpan delay)
+    {
+        var window = Window;
+        return (!MayHaveRun && window == _ownWindow) || window.IsOpenAfter(delay);
+    }
 }

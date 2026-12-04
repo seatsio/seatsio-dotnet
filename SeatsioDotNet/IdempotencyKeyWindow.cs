@@ -16,6 +16,8 @@ public sealed class IdempotencyKeyWindow
         _start = clock.Elapsed;
     }
 
+    internal TimeSpan Start => _start;
+
     public bool IsOpen => IsOpenAfter(TimeSpan.Zero);
 
     internal bool IsOpenAfter(TimeSpan delay) => _clock.Elapsed + delay - _start <= Length;

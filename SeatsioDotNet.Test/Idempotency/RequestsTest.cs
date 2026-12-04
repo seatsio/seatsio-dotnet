@@ -135,6 +135,24 @@ public class RequestsTest : IdempotencyTestBase
     }
 
     [Fact]
+    public async Task AnHonoredStatusOnARedirectedWriteDoesNotTrustTheOriginalRoute()
+    {
+        Handler.Then(r =>
+        {
+            r.RequestUri = new Uri(BaseUrl + "/elsewhere");
+            var response = FakeHandler.Json(HttpStatusCode.OK, "{}");
+            FakeHandler.Status("executed")(response);
+            return response;
+        }).ThenThrow(FakeHandler.ConnectionReset).Then(HttpStatusCode.OK);
+
+        await Assert.ThrowsAnyAsync<SeatsioException>(() => Write());
+        await Assert.ThrowsAnyAsync<SeatsioException>(() => Write());
+
+        Assert.False(Client.SharedIdempotencyState.HonorsKeys("POST /charts"));
+        Assert.Equal(2, Handler.Count);
+    }
+
+    [Fact]
     public async Task AReadRedirectedByTheHttpClientSucceeds()
     {
         Handler.Then(r =>

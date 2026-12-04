@@ -1,4 +1,4 @@
-﻿using System.Threading.Tasks;
+using System.Threading.Tasks;
 using RestSharp;
 
 namespace SeatsioDotNet.Util;
@@ -19,6 +19,11 @@ public class RestUtil
 
     private static void AssertSuccess(RestResponse response)
     {
+        if (SeatsioRestClient.TryGetFailure(response, out var failure))
+        {
+            throw failure;
+        }
+
         if (response.ErrorException is TaskCanceledException)
         {
             throw new SeatsioTimeoutException(response.ErrorException);

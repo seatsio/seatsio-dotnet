@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using RestSharp;
 using RestSharp.Authenticators;
 using RestSharp.Serializers.Json;
+using SeatsioDotNet.Idempotency;
 using SeatsioDotNet.Reports.Usage;
 
 namespace SeatsioDotNet
@@ -25,7 +26,9 @@ namespace SeatsioDotNet
         public EventLog.EventLog EventLog { get; }
         public TicketBuyers.TicketBuyers TicketBuyers { get; }
 
-        private SeatsioRestClient RestClient;
+        private readonly SeatsioRestClient RestClient;
+
+        internal SharedIdempotencyState SharedIdempotencyState => RestClient.State;
 
         static SeatsioClient()
         {
@@ -33,8 +36,18 @@ namespace SeatsioDotNet
         }
 
         public SeatsioClient(string secretKey, string workspaceKey, string baseUrl, HttpClient httpClient = null)
+            : this(CreateRestClient(secretKey, workspaceKey, baseUrl, httpClient, SystemRetryClock.Instance))
         {
-            RestClient = CreateRestClient(secretKey, workspaceKey, baseUrl, httpClient);
+        }
+
+        internal SeatsioClient(string secretKey, string workspaceKey, string baseUrl, HttpClient httpClient, IRetryClock clock)
+            : this(CreateRestClient(secretKey, workspaceKey, baseUrl, httpClient, clock))
+        {
+        }
+
+        private SeatsioClient(SeatsioRestClient restClient)
+        {
+            RestClient = restClient;
             Charts = new Charts.Charts(RestClient);
             Events = new Events.Events(RestClient);
             Workspaces = new Workspaces.Workspaces(RestClient);
@@ -47,6 +60,40 @@ namespace SeatsioDotNet
             TicketBuyers = new TicketBuyers.TicketBuyers(RestClient);
         }
 
+        public SeatsioClient WithIdempotencyKey(Guid idempotencyKey)
+        {
+            if (!IsRandomUuid(idempotencyKey))
+            {
+                throw new ArgumentException("The idempotency key must be a version 4 (random) UUID, but was " + idempotencyKey, nameof(idempotencyKey));
+            }
+
+            return new SeatsioClient(RestClient.Derive(idempotencyKey, null));
+        }
+
+        public SeatsioClient WithIdempotencyKey(SeatsioException exception)
+        {
+            ArgumentNullException.ThrowIfNull(exception);
+            if (!exception.IsSafeToRetryWithSameKey)
+            {
+                throw new ArgumentException("Retrying with the idempotency key of this exception is not safe: the request could execute twice.", exception);
+            }
+
+            return new SeatsioClient(RestClient.Derive(exception.IdempotencyKey!.Value, exception.WindowToInherit));
+        }
+
+        public SeatsioClient SetMaxRetries(int maxRetries)
+        {
+            ArgumentOutOfRangeException.ThrowIfNegative(maxRetries);
+            RestClient.State.MaxRetries = maxRetries;
+            return this;
+        }
+
+        private static bool IsRandomUuid(Guid guid)
+        {
+            var text = guid.ToString("D");
+            return text[14] == '4' && text[19] is '8' or '9' or 'a' or 'b';
+        }
+
         public SeatsioClient(Region region, string secretKey, string workspaceKey, HttpClient httpClient = null) : this(secretKey, workspaceKey,
             region.Url(), httpClient)
         {
@@ -56,14 +103,15 @@ namespace SeatsioDotNet
         {
         }
 
-        private static SeatsioRestClient CreateRestClient(string secretKey, string workspaceKey, string baseUrl, HttpClient httpClient)
+        private static SeatsioRestClient CreateRestClient(string secretKey, string workspaceKey, string baseUrl, HttpClient httpClient, IRetryClock clock)
         {
             var options = new RestClientOptions(baseUrl)
             {
                 Authenticator = new HttpBasicAuthenticator(secretKey, null),
-                Timeout = TimeSpan.FromSeconds(10)
+                Timeout = SeatsioRestClient.RequestTimeout
             };
-            var client = new SeatsioRestClient(options, httpClient: httpClient);
+            var client = new SeatsioRestClient(options, httpClient ?? SeatsioRestClient.CreateHttpClient(),
+                new SharedIdempotencyState(SeatsioRestClient.DefaultMaxRetries, clock), null, null);
             client.AddDefaultHeader("X-Client-Lib", ".NET");
 
             if (!string.IsNullOrEmpty(workspaceKey))
@@ -76,48 +124,22 @@ namespace SeatsioDotNet
     }
 }
 
-public class SeatsioRestClient : RestClient
-{
-    public SeatsioRestClient(RestClientOptions restClientOptions, int maxRetries = 5, HttpClient httpClient = null) : base(
-        httpClient ?? new HttpClient(new SeatsioMessageHandler(maxRetries)),
-        restClientOptions,
-        configureSerialization: s =>
-            s.UseSerializer(() => new SystemTextJsonSerializer(SeatsioJsonSerializerOptions())))
-    {
-    }
-    
-    public static JsonSerializerOptions SeatsioJsonSerializerOptions()
-    {
-        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
-        options.Converters.Add(new DateOnlyConverter());
-        options.Converters.Add(new ObjectToInferredTypesConverter());
-        return options;
-    }
-}
-
+[Obsolete("Retries are built into SeatsioClient, whatever HttpClient it uses: set their number with " +
+          "SeatsioClient.SetMaxRetries(n), and pass an HttpClient whose handler has AllowAutoRedirect = false and a ConnectTimeout.")]
 public class SeatsioMessageHandler : HttpClientHandler
 {
-    private int MaxRetries;
+    private readonly int _maxRetries;
 
     public SeatsioMessageHandler(int maxRetries)
     {
-        MaxRetries = maxRetries;
+        _maxRetries = maxRetries;
+        AllowAutoRedirect = false;
     }
 
-    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,
-        CancellationToken cancellationToken)
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
-        var retryCount = 0;
-        var response = await base.SendAsync(request, cancellationToken);
-        while (retryCount < MaxRetries && (int) response.StatusCode == 429)
-        {
-            var waitTime = (int) Math.Pow(2, retryCount + 2) * 100;
-            retryCount++;
-            await Task.Delay(waitTime, cancellationToken);
-            response = await base.SendAsync(request, cancellationToken);
-        }
-
-        return response;
+        HandlerMaxRetries.Report(_maxRetries);
+        return base.SendAsync(request, cancellationToken);
     }
 }
 

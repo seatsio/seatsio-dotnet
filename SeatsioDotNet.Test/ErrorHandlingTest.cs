@@ -37,7 +37,8 @@ public class ErrorHandlingTest : SeatsioClientTest
         var e = await Assert.ThrowsAsync<SeatsioException>(() =>
             new SeatsioClient("", null, "unknownProtocol://").Events.RetrieveObjectInfoAsync("unexistingEvent", "unexistingObject"));
 
-        Assert.Equal("Get  resulted in a 0  response. Body: ", e.Message);
+        Assert.StartsWith("Error while executing Get ", e.Message);
+        Assert.False(e.OutcomeIsUnknown);
         Assert.Null(e.Errors);
         Assert.Null(e.RequestId);
     }
@@ -45,7 +46,7 @@ public class ErrorHandlingTest : SeatsioClientTest
     [Fact]
     public async Task TestTimeout()
     {
-        var httpClient = new HttpClient(new SeatsioMessageHandler(0))
+        var httpClient = new HttpClient()
         {
             Timeout = TimeSpan.FromMilliseconds(10)
         };

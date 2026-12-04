@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Diagnostics;
 using RestSharp;
 using Xunit;
 
@@ -9,16 +10,14 @@ public class ExponentialBackoffTest : SeatsioClientTest
     [Fact]
     public void AbortsEventuallyIfServerKeepsReturning429()
     {
-        var start = DateTimeOffset.Now;
+        var minimumBackoff = TimeSpan.FromMilliseconds((400 + 800 + 1600 + 3200 + 6400) / 2);
+        var stopwatch = Stopwatch.StartNew();
         var client = new SeatsioRestClient(new RestClientOptions(HttpBinUrl));
 
         var response = client.Execute<object>(new RestRequest("/status/429", Method.Get));
 
         Assert.Equal(429, (int) response.StatusCode);
-
-        var duration = DateTimeOffset.Now.ToUnixTimeSeconds() - start.ToUnixTimeSeconds();
-        Assert.True(duration > 10);
-        Assert.True(duration < 30);
+        Assert.InRange(stopwatch.Elapsed, minimumBackoff, TimeSpan.FromSeconds(30));
     }
 
     [Fact]

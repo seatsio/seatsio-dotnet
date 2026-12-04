@@ -85,7 +85,7 @@ public class Charts
     public async Task<IEnumerable<Category>> ListCategoriesAsync(string chartKey, CancellationToken cancellationToken = default)
     {
         var restRequest = new RestRequest($"/charts/{chartKey}/categories", Method.Get);
-        return (await _restClient.ExecuteAsync<CategoryList>(restRequest, cancellationToken)).Data.List;
+        return AssertOk(await _restClient.ExecuteAsync<CategoryList>(restRequest, cancellationToken)).List;
     }
 
     private class CategoryList

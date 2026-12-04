@@ -231,14 +231,20 @@ This exception contains a message string describing what went wrong, and also tw
 - `RequestId`: the identifier of the request you made. Please mention this to us when you have questions, as it will make debugging easier.
 
 
-## Rate limiting - exponential backoff
+## Retries and idempotent requests
 
-This library supports [exponential backoff](https://en.wikipedia.org/wiki/Exponential_backoff).
+Every write (POST, PUT, PATCH, DELETE) is sent with an `Idempotency-Key` header: a random UUID, the same for every retry of that call. The server uses it to make sure a retried write is executed only once.
 
-When you send too many concurrent requests, the server returns an error `429 - Too Many Requests`. The client reacts to this by waiting for a while, and then retrying the request.
-If the request still fails with an error `429`, it waits a little longer, and try again. By default this happens 5 times, before giving up (after approximately 15 seconds).
+The client retries a request automatically, up to 5 times with exponential backoff and jitter, when:
 
-We throw a `RateLimitExceededException` (which is a subclass of `SeatsioException`) when exponential backoff eventually fails.
+- the server answers `429 - Too Many Requests` (a `Retry-After` header is honored, up to 30 seconds);
+- the server answers `409` with error code `IDEMPOTENCY_KEY_IN_USE` (another attempt with the same key is still running);
+- the request could not reach the server at all (the host was not found, or the connection or TLS handshake failed or timed out), for up to 30 seconds;
+- a write failed in a way that leaves its outcome unknown (e.g. a timeout or a reset connection), but only when the server has already shown that it honors idempotency keys for that URL, and only within 5 minutes of the first attempt.
+
+Other errors, including `5xx` responses, are not retried.
+
+We throw a `RateLimitExceededException` (which is a subclass of `SeatsioException`) when the retries for a `429` eventually fail.
 
 To change the maximum number of retries, create the `SeatsioClient` as follows:
 
@@ -246,21 +252,61 @@ To change the maximum number of retries, create the `SeatsioClient` as follows:
 var client = new SeatsioClient(Region.EU(), "<WORKSPACE SECRET KEY>").SetMaxRetries(3);
 ```
 
-Passing in 0 disables exponential backoff completely. In that case, the client will never retry a failed request.
+Passing in 0 disables retries completely. In that case, the client will never retry a failed request.
+
+### When the client gives up
+
+A `SeatsioException` tells you whether the request may have been executed:
+
+- `OutcomeIsUnknown` is `false`: the request was not executed.
+- `OutcomeIsUnknown` is `true` and `IsSafeToRetryWithSameKey` is `true`: repeat the call with the same idempotency key. The server executes it at most once. This is only possible within 5 minutes of the first attempt: after that, the call fails before it is sent, with a `SeatsioException` whose `IsSafeToRetryWithSameKey` is `false`.
+
+  ```csharp
+  try
+  {
+      await client.Events.BookAsync(eventKey, new[] { "A-1" });
+  }
+  catch (SeatsioException e) when (e.OutcomeIsUnknown && e.IsSafeToRetryWithSameKey)
+  {
+      await client.WithIdempotencyKey(e).Events.BookAsync(eventKey, new[] { "A-1" });
+  }
+  ```
+
+- `OutcomeIsUnknown` is `true` and `IsSafeToRetryWithSameKey` is `false`: check the state yourself before trying again, because a blind retry could execute the request twice.
+
+`Replayed` is `true` when the server answered with the stored result of an earlier attempt with the same key.
+
+You can also choose the key yourself. Every write made through the returned client sends it, and the original client keeps sending a new key for each write:
+
+```csharp
+var keyedClient = client.WithIdempotencyKey(Guid.NewGuid());
+```
+
+The key's 5-minute window starts at the first write through that client that may have reached the server. When several writes go through it at once, the one that started first sets the window, whichever is answered first. Later writes through it count as retries with the same key: the client retries them only within that window, and once it has closed, they fail before they are sent. A client made with `WithIdempotencyKey(e)` from the exception of one of these writes keeps that window too.
+
+A client returned by `WithIdempotencyKey` shares its maximum number of retries with the original client: calling `SetMaxRetries` on either one changes it for both.
 
 ## Using a custom HttpClient
 
 You can pass in a custom `HttpClient` (e.g. one that was created by a `IHttpClientFactory`):
 
 ```csharp
-var httpClient = factory.CreateClient();
+services.AddHttpClient("seatsio")
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+    {
+        AllowAutoRedirect = false,
+        ConnectTimeout = TimeSpan.FromSeconds(5)
+    });
+
+var httpClient = factory.CreateClient("seatsio");
 new SeatsioClient(Region.EU(), "<secret key>", httpClient);
 ```
 
-To enable exponential backoff in case of rate limit exceeded errors, you'll need to pass in the `SeatsioMessageHandler` when creating the HTTP client:
+The client sends idempotency keys and retries requests with a custom `HttpClient` too, provided its handler is set up as above:
 
-```csharp
-var httpClient = new HttpClient(new SeatsioMessageHandler(maxRetries));
-```
+- It must not follow redirects automatically (`AllowAutoRedirect = false`, which is not the .NET default): the client follows redirects itself for reads, and must not follow them for writes. A write that the handler redirected anyway fails with a `SeatsioException` whose `OutcomeIsUnknown` is `true`.
+- It needs a `ConnectTimeout` shorter than the 10-second request timeout (the .NET default is infinite). It covers the TLS handshake too. Without one, a connection attempt that hangs ends as a request timeout: the client can't tell that the request never reached the server, so it doesn't retry it, and reports a write as `OutcomeIsUnknown`.
 
-Alternatively, you can implement your own retry logic. There's an example in [CustomHttpClientTest.cs](SeatsioDotNet.Test/CustomHttpClientTest.cs).
+`SeatsioMessageHandler` is obsolete, but code that uses it still works. It no longer retries by itself: the client retries up to the handler's `maxRetries` times instead, unless you call `SetMaxRetries`, which wins. It does not follow redirects, but it has no `ConnectTimeout`, so prefer a `SocketsHttpHandler` set up as above, with `SetMaxRetries` for the number of retries.
+
+If you add your own retry logic on top, turn the built-in retries off with `SetMaxRetries(0)`, or the two multiply. There's an example in [CustomHttpClientTest.cs](SeatsioDotNet.Test/CustomHttpClientTest.cs).

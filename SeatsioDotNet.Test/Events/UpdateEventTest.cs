@@ -139,4 +139,52 @@ public class UpdateEventTest : SeatsioClientTest
         var retrievedEvent1 = await Client.Events.RetrieveAsync("event1");
         Assert.True(retrievedEvent1.IsInThePast);
     }
+
+    [Fact]
+    public async Task UpdatePriceModifiers()
+    {
+        var chartKey = CreateTestChart();
+        var evnt = await Client.Events.CreateAsync(chartKey, new CreateEventParams()
+            .WithPriceModifiers(new[] {new PriceModifier("gold", "Gold", "#FFD700")})
+            .WithObjectPriceModifiers(new Dictionary<string, string> {{"A-1", "gold"}}));
+
+        var newPriceModifiers = new[] {new PriceModifier("aisle", "Aisle", "#00AAFF")};
+        var newObjectPriceModifiers = new Dictionary<string, string> {{"A-2", "aisle"}};
+        await Client.Events.UpdateAsync(evnt.Key, new UpdateEventParams().WithPriceModifiers(newPriceModifiers).WithObjectPriceModifiers(newObjectPriceModifiers));
+
+        var retrievedEvent = await Client.Events.RetrieveAsync(evnt.Key);
+        Assert.Equal(newPriceModifiers, retrievedEvent.PriceModifiers);
+        Assert.Equal(newObjectPriceModifiers, retrievedEvent.ObjectPriceModifiers);
+    }
+
+    [Fact]
+    public async Task RemoveObjectPriceModifiers()
+    {
+        var chartKey = CreateTestChart();
+        var priceModifiers = new[] {new PriceModifier("gold", "Gold", "#FFD700")};
+        var evnt = await Client.Events.CreateAsync(chartKey, new CreateEventParams()
+            .WithPriceModifiers(priceModifiers)
+            .WithObjectPriceModifiers(new Dictionary<string, string> {{"A-1", "gold"}}));
+
+        await Client.Events.UpdateAsync(evnt.Key, new UpdateEventParams().WithObjectPriceModifiers(new Dictionary<string, string>()));
+
+        var retrievedEvent = await Client.Events.RetrieveAsync(evnt.Key);
+        Assert.Null(retrievedEvent.ObjectPriceModifiers);
+        Assert.Equal(priceModifiers, retrievedEvent.PriceModifiers);
+    }
+
+    [Fact]
+    public async Task OmittedPriceModifiersAreKept()
+    {
+        var chartKey = CreateTestChart();
+        var priceModifiers = new[] {new PriceModifier("gold", "Gold", "#FFD700")};
+        var objectPriceModifiers = new Dictionary<string, string> {{"A-1", "gold"}};
+        var evnt = await Client.Events.CreateAsync(chartKey, new CreateEventParams().WithPriceModifiers(priceModifiers).WithObjectPriceModifiers(objectPriceModifiers));
+
+        await Client.Events.UpdateAsync(evnt.Key, new UpdateEventParams().WithName("new name"));
+
+        var retrievedEvent = await Client.Events.RetrieveAsync(evnt.Key);
+        Assert.Equal(priceModifiers, retrievedEvent.PriceModifiers);
+        Assert.Equal(objectPriceModifiers, retrievedEvent.ObjectPriceModifiers);
+    }
 }

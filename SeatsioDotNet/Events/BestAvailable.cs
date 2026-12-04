@@ -10,11 +10,12 @@ public class BestAvailable
     public string[] Sections { get; }
     public IEnumerable<Dictionary<string, object>> ExtraData { get; }
     public string[] TicketTypes { get; }
+    public IEnumerable<string> PriceModifiers { get; }
     public bool? TryToPreventOrphanSeats;
     public int? AccessibleSeats;
 
     public BestAvailable(int number, IEnumerable<string> categories = null, IEnumerable<Dictionary<string, object>> extraData = null,
-        string[] ticketTypes = null, bool? tryToPreventOrphanSeats = null, string zone = null, string[] sections = null, int? accessibleSeats = null)
+        string[] ticketTypes = null, bool? tryToPreventOrphanSeats = null, string zone = null, string[] sections = null, int? accessibleSeats = null, IEnumerable<string> priceModifiers = null)
     {
         Categories = categories;
         Number = number;
@@ -24,6 +25,7 @@ public class BestAvailable
         Zone = zone;
         Sections = sections;
         AccessibleSeats = accessibleSeats;
+        PriceModifiers = priceModifiers;
     }
 
     public Dictionary<string, object> AsDictionary()
@@ -36,6 +38,11 @@ public class BestAvailable
         if (Categories != null)
         {
             dictionary.Add("categories", Categories);
+        }
+
+        if (PriceModifiers != null)
+        {
+            dictionary.Add("priceModifiers", PriceModifiers);
         }
 
         if (Zone != null)

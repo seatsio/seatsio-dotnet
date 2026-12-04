@@ -11,6 +11,7 @@ public class EventObjectInfo
     public const string NoSection = "NO_SECTION";
     public const string NoZone = "NO_ZONE";
     public const string NoChannel = "NO_CHANNEL";
+    public const string NoPriceModifier = "NO_PRICE_MODIFIER";
 
     public const string Free = "free";
     public const string Booked = "booked";
@@ -23,6 +24,8 @@ public class EventObjectInfo
     public string Status { get; set; }
     public string CategoryLabel { get; set; }
     public string CategoryKey { get; set; }
+    public string PriceModifierKey { get; set; }
+    public string PriceModifierName { get; set; }
     public string TicketType { get; set; }
     public string ObjectType { get; set; }
     public string AreaType { get; set; }

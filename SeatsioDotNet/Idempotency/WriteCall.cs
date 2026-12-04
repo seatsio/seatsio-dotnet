@@ -26,6 +26,9 @@ internal sealed class WriteCall
     public IdempotencyKeyWindow Window => _keyHistory?.EarliestWindowBounding(_ownWindow) ?? _ownWindow;
     public bool MayHaveRun { get; private set; }
 
+    // The server answered that this write's key is in use: it is handling the key, whatever the route is known for.
+    private bool _keySeenInUse;
+
     public bool RouteHonorsKeys => _state.HonorsKeys(Route);
 
     public bool MayRetryAfterTransportFailure(bool neverSent)
@@ -45,7 +48,12 @@ internal sealed class WriteCall
         _state.Remember(Route, status, _ignoredCountAtStart);
         _keyHistory?.WriteMayHaveReachedServer(_ownWindow);
         var statusCode = (int) response.StatusCode;
-        if (ResponseInspection.IsKeyInUse(response) || (statusCode >= 300 && statusCode < 400))
+        if (ResponseInspection.IsKeyInUse(response))
+        {
+            _keySeenInUse = true;
+        }
+
+        if (_keySeenInUse || (statusCode >= 300 && statusCode < 400))
         {
             MayHaveRun = true;
         }
@@ -69,12 +77,13 @@ internal sealed class WriteCall
         _keyHistory?.Done(_ownWindow);
     }
 
-    // A write that may have run is only resent while no answer since it started said a key was ignored: such an
-    // answer withdraws the route trust that allowed the retry, whether it came during the backoff or as this
-    // write's own retryable answer.
+    // A write that may have run is only resent while the server is known to honor its key: the route honors keys,
+    // or the server said this key is in use. Checked again before every resend, so trust withdrawn since the write
+    // started stops it, whether that came during the backoff, as this write's own retryable answer, or before a
+    // write that inherited a window from an earlier one. An ignored answer since the write started always stops it.
     public bool MayRetryAfter(TimeSpan delay)
     {
-        if (MayHaveRun && _state.IgnoredCount != _ignoredCountAtStart)
+        if (MayHaveRun && (_state.IgnoredCount != _ignoredCountAtStart || !(RouteHonorsKeys || _keySeenInUse)))
         {
             return false;
         }

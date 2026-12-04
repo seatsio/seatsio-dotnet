@@ -58,6 +58,36 @@ public class RetryWithSameKeyTest : IdempotencyTestBase
     }
 
     [Fact]
+    public async Task AClientDerivedFromAnExceptionDoesNotRetryOnceTheRouteNoLongerHonorsKeys()
+    {
+        var e = await UnknownOutcomeOnHonoringRoute();
+        Client.SetMaxRetries(5);
+        Handler.Then(HttpStatusCode.OK, "{}", FakeHandler.Status("ignored"));
+        await Client.Events.CreateAsync("chartKey");
+        Handler.Then(HttpStatusCode.TooManyRequests, FakeHandler.Errors("RATE_LIMIT_EXCEEDED")).Then(HttpStatusCode.OK);
+
+        var second = await Assert.ThrowsAnyAsync<SeatsioException>(() => Write(Client.WithIdempotencyKey(e)));
+
+        Assert.Equal(3, Handler.Count);
+        Assert.False(second.IsSafeToRetryWithSameKey);
+    }
+
+    [Fact]
+    public async Task AChosenKeyDoesNotRetryALaterWriteOnceTheRouteNoLongerHonorsKeys()
+    {
+        var keyedClient = Client.WithIdempotencyKey(Guid.NewGuid());
+        Handler.Then(HttpStatusCode.OK, "{}", FakeHandler.Status("executed"));
+        await Write(keyedClient);
+        Handler.Then(HttpStatusCode.OK, "{}", FakeHandler.Status("ignored"));
+        await Client.Events.CreateAsync("chartKey");
+        Handler.Then(HttpStatusCode.TooManyRequests, FakeHandler.Errors("RATE_LIMIT_EXCEEDED")).Then(HttpStatusCode.OK);
+
+        await Assert.ThrowsAnyAsync<SeatsioException>(() => Write(keyedClient));
+
+        Assert.Equal(3, Handler.Count);
+    }
+
+    [Fact]
     public async Task ReusesTheKeyOfTheOriginalRequest()
     {
         var e = await UnknownOutcomeOnHonoringRoute();

@@ -149,4 +149,19 @@ public class UpdateSeasonTest : SeatsioClientTest
         var retrievedSeason = await Client.Seasons.RetrieveAsync(season.Key);
         Assert.Null(retrievedSeason.ObjectPriceModifiers);
     }
+
+    [Fact]
+    public async Task OmittedPriceModifiersAreKept()
+    {
+        var chartKey = CreateTestChart();
+        var priceModifiers = new[] {new PriceModifier("gold", "Gold", "#FFD700")};
+        var objectPriceModifiers = new Dictionary<string, string> {{"A-1", "gold"}};
+        var season = await Client.Seasons.CreateAsync(chartKey, priceModifiers: priceModifiers, objectPriceModifiers: objectPriceModifiers);
+
+        await Client.Seasons.UpdateAsync(season.Key, new UpdateSeasonParams().WithName("new name"));
+
+        var retrievedSeason = await Client.Seasons.RetrieveAsync(season.Key);
+        Assert.Equal(priceModifiers, retrievedSeason.PriceModifiers);
+        Assert.Equal(objectPriceModifiers, retrievedSeason.ObjectPriceModifiers);
+    }
 }

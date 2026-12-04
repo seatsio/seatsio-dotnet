@@ -7,11 +7,11 @@ namespace SeatsioDotNet.Test.Idempotency;
 
 public class RetryWithSameKeyTest : IdempotencyTestBase
 {
-    private async Task<SeatsioException> UnknownOutcomeOnHonoringRoute()
+    private async Task<SeatsioException> UnknownOutcomeOnHonoringRoute(SeatsioClient client = null)
     {
         Client.SetMaxRetries(0);
         Handler.Then(HttpStatusCode.InternalServerError, FakeHandler.Errors("BOOM"), FakeHandler.Status("executed"));
-        return await Assert.ThrowsAnyAsync<SeatsioException>(() => Write());
+        return await Assert.ThrowsAnyAsync<SeatsioException>(() => Write(client));
     }
 
     [Fact]
@@ -85,6 +85,49 @@ public class RetryWithSameKeyTest : IdempotencyTestBase
         Assert.True(closed.OutcomeIsUnknown);
         Assert.False(closed.IsSafeToRetryWithSameKey);
         Assert.Contains("window", closed.Message);
+    }
+
+    [Fact]
+    public async Task RetriesWithAChosenKeyStopWhenTheWindowOfItsFirstWriteWouldCloseFirst()
+    {
+        var keyedClient = Client.WithIdempotencyKey(Guid.NewGuid());
+        var first = await UnknownOutcomeOnHonoringRoute(keyedClient);
+        Clock.Advance(TimeSpan.FromMinutes(4));
+        Handler.Then(HttpStatusCode.Conflict, FakeHandler.Errors("IDEMPOTENCY_KEY_IN_USE"), r => Clock.Advance(TimeSpan.FromMinutes(1)));
+
+        Client.SetMaxRetries(5);
+        var retry = await Assert.ThrowsAnyAsync<SeatsioException>(() => Write(keyedClient));
+
+        Assert.Equal(2, Handler.Count);
+        Assert.Same(first.IdempotencyKeyWindow, retry.IdempotencyKeyWindow);
+    }
+
+    [Fact]
+    public async Task AChosenKeyFailsBeforeSendingWhenTheWindowOfItsFirstWriteHasClosed()
+    {
+        var keyedClient = Client.WithIdempotencyKey(Guid.NewGuid());
+        await Write(keyedClient);
+        Clock.Advance(TimeSpan.FromMinutes(6));
+
+        var closed = await Assert.ThrowsAsync<SeatsioException>(() => Write(keyedClient));
+
+        Assert.Equal(1, Handler.Count);
+        Assert.True(closed.OutcomeIsUnknown);
+        Assert.False(closed.IsSafeToRetryWithSameKey);
+    }
+
+    [Fact]
+    public async Task AChosenKeyStartsItsWindowAtTheFirstWriteThatMayHaveReachedTheServer()
+    {
+        var keyedClient = Client.WithIdempotencyKey(Guid.NewGuid());
+        Client.SetMaxRetries(0);
+        Handler.ThenThrow(FakeHandler.ConnectionRefused).Then(HttpStatusCode.OK);
+        await Assert.ThrowsAnyAsync<SeatsioException>(() => Write(keyedClient));
+        Clock.Advance(TimeSpan.FromMinutes(6));
+
+        await Write(keyedClient);
+
+        Assert.Equal(2, Handler.Count);
     }
 
     [Fact]

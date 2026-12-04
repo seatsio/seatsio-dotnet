@@ -30,7 +30,7 @@ public class SeatsioRestClient : RestClient, IRestClient
     private readonly RestClient _readClient;
     private readonly RestClient _writeClient;
     private readonly Guid? _idempotencyKey;
-    private readonly IdempotencyKeyWindow _inheritedWindow;
+    private readonly KeyHistory _keyHistory;
 
     internal SharedIdempotencyState State { get; }
 
@@ -51,7 +51,7 @@ public class SeatsioRestClient : RestClient, IRestClient
             configureSerialization: ConfigureSerialization);
         State = state;
         _idempotencyKey = idempotencyKey;
-        _inheritedWindow = inheritedWindow;
+        _keyHistory = idempotencyKey != null ? new KeyHistory(inheritedWindow) : null;
     }
 
     internal SeatsioRestClient Derive(Guid idempotencyKey, IdempotencyKeyWindow inheritedWindow)
@@ -178,12 +178,13 @@ public class SeatsioRestClient : RestClient, IRestClient
 
     private WriteCall PrepareWrite(RestRequest request)
     {
-        if (_inheritedWindow is { IsOpen: false })
+        var windowOfFirstSentWrite = _keyHistory?.WindowOfFirstSentWrite;
+        if (windowOfFirstSentWrite is { IsOpen: false })
         {
-            throw SeatsioException.FromClosedWindow(_idempotencyKey, _inheritedWindow);
+            throw SeatsioException.FromClosedWindow(_idempotencyKey, windowOfFirstSentWrite);
         }
 
-        var call = new WriteCall(State, Route(request), _inheritedWindow);
+        var call = new WriteCall(State, Route(request), _keyHistory, windowOfFirstSentWrite);
         request.AddOrUpdateHeader(IdempotencyKeyHeader, (_idempotencyKey ?? Guid.NewGuid()).ToString());
         return call;
     }

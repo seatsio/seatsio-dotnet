@@ -282,6 +282,8 @@ You can also choose the key yourself. Every write made through the returned clie
 var keyedClient = client.WithIdempotencyKey(Guid.NewGuid());
 ```
 
+The key's 5-minute window starts at the first write through that client that may have reached the server. Later writes through it count as retries with the same key: the client retries them only within that window, and once it has closed, they fail before they are sent.
+
 A client returned by `WithIdempotencyKey` shares its maximum number of retries with the original client: calling `SetMaxRetries` on either one changes it for both.
 
 ## Using a custom HttpClient

@@ -7,12 +7,14 @@ internal sealed class WriteCall
 {
     private readonly SharedIdempotencyState _state;
     private readonly long _ignoredCountAtStart;
+    private readonly KeyHistory _keyHistory;
 
-    public WriteCall(SharedIdempotencyState state, string route, IdempotencyKeyWindow inheritedWindow)
+    public WriteCall(SharedIdempotencyState state, string route, KeyHistory keyHistory, IdempotencyKeyWindow inheritedWindow)
     {
         _state = state;
         Route = route;
         _ignoredCountAtStart = state.IgnoredCount;
+        _keyHistory = keyHistory;
         Window = inheritedWindow ?? new IdempotencyKeyWindow(state.Clock);
         MayHaveRun = inheritedWindow != null;
     }
@@ -31,12 +33,14 @@ internal sealed class WriteCall
         }
 
         MayHaveRun = true;
+        _keyHistory?.WriteMayHaveReachedServer(Window);
         return RouteHonorsKeys;
     }
 
     public void Answered(RestResponse response, IdempotencyKeyStatus? status)
     {
         _state.Remember(Route, status, _ignoredCountAtStart);
+        _keyHistory?.WriteMayHaveReachedServer(Window);
         var statusCode = (int) response.StatusCode;
         if (ResponseInspection.IsKeyInUse(response) || (statusCode >= 300 && statusCode < 400))
         {

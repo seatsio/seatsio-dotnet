@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using SeatsioDotNet.Charts;
+using SeatsioDotNet.EventReports;
 using SeatsioDotNet.Events;
 using Xunit;
 
@@ -200,5 +201,56 @@ public class UpdateEventTest : SeatsioClientTest
 
         var retrievedEvent = await Client.Events.RetrieveAsync(evnt.Key);
         Assert.Null(retrievedEvent.ObjectPriceModifiers);
+    }
+
+    [Fact]
+    public async Task RemovePriceModifiersMethod()
+    {
+        var chartKey = CreateTestChart();
+        var evnt = await Client.Events.CreateAsync(chartKey, new CreateEventParams()
+            .WithPriceModifiers(new[] {new PriceModifier("aisle", "Aisle", "#00AAFF")})
+            .WithObjectPriceModifiers(new Dictionary<string, string> {{"A-1", "aisle"}}));
+
+        await Client.Events.RemovePriceModifiersAsync(evnt.Key);
+
+        var retrievedEvent = await Client.Events.RetrieveAsync(evnt.Key);
+        Assert.Empty(retrievedEvent.PriceModifiers);
+        Assert.Null(retrievedEvent.ObjectPriceModifiers);
+    }
+
+    [Fact]
+    public async Task RemoveObjectPriceModifiersMethod()
+    {
+        var chartKey = CreateTestChart();
+        var priceModifiers = new[] {new PriceModifier("aisle", "Aisle", "#00AAFF")};
+        var evnt = await Client.Events.CreateAsync(chartKey, new CreateEventParams()
+            .WithPriceModifiers(priceModifiers)
+            .WithObjectPriceModifiers(new Dictionary<string, string> {{"A-1", "aisle"}}));
+
+        await Client.Events.RemoveObjectPriceModifiersAsync(evnt.Key);
+
+        var retrievedEvent = await Client.Events.RetrieveAsync(evnt.Key);
+        Assert.Null(retrievedEvent.ObjectPriceModifiers);
+        Assert.Equal(priceModifiers, retrievedEvent.PriceModifiers);
+    }
+
+    [Fact]
+    public async Task RemovePriceModifiersOfEventInSeasonKeepsTheSeasonsPriceModifiers()
+    {
+        var chartKey = CreateTestChart();
+        var priceModifiers = new[] {new PriceModifier("aisle", "Aisle", "#00AAFF")};
+        var season = await Client.Seasons.CreateAsync(chartKey,
+            priceModifiers: priceModifiers,
+            objectPriceModifiers: new Dictionary<string, string> {{"A-1", "aisle"}});
+        var events = await Client.Seasons.CreateEventsAsync(season.Key, numberOfEvents: 1);
+        await Client.Events.UpdateAsync(events[0].Key, new UpdateEventParams()
+            .WithObjectPriceModifiers(new Dictionary<string, string> {{"A-1", EventObjectInfo.NoPriceModifier}}));
+
+        await Client.Events.RemovePriceModifiersAsync(events[0].Key);
+
+        var retrievedEvent = await Client.Events.RetrieveAsync(events[0].Key);
+        Assert.Equal(priceModifiers, retrievedEvent.PriceModifiers);
+        Assert.Equal(new Dictionary<string, string> {{"A-1", "aisle"}}, retrievedEvent.ObjectPriceModifiers);
+        Assert.Null(retrievedEvent.OwnObjectPriceModifiers);
     }
 }

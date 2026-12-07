@@ -206,6 +206,18 @@ public class Events
         AssertOk(await _restClient.ExecuteAsync<object>(restRequest, cancellationToken));
     }
 
+    public async Task RemovePriceModifiersAsync(string eventKey, CancellationToken cancellationToken = default)
+    {
+        await UpdateAsync(eventKey, new UpdateEventParams()
+            .WithPriceModifiers(new PriceModifier[] { })
+            .WithObjectPriceModifiers(new Dictionary<string, string>()), cancellationToken);
+    }
+
+    public async Task RemoveObjectPriceModifiersAsync(string eventKey, CancellationToken cancellationToken = default)
+    {
+        await UpdateAsync(eventKey, new UpdateEventParams().WithObjectPriceModifiers(new Dictionary<string, string>()), cancellationToken);
+    }
+
     public async Task DeleteAsync(string eventKey, CancellationToken cancellationToken = default)
     {
         var restRequest = new RestRequest("/events/{key}", Method.Delete)

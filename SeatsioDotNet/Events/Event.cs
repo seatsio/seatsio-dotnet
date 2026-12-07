@@ -22,6 +22,7 @@ public class Event
     public List<PriceModifier> PriceModifiers { get; set; }
     public Dictionary<string, string> ObjectPriceModifiers { get; set; }
     public Dictionary<string, string> OwnObjectPriceModifiers { get; set; }
+    public SeasonData Season { get; set; }
     public List<string> PartialSeasonKeys { get; set; }
     public List<Event> Events { get; set; }
     public bool IsSeason { get; set; }

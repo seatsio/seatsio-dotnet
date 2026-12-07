@@ -1,5 +1,7 @@
-﻿using System;
+﻿using System.Collections.Generic;
+using System;
 using System.Threading.Tasks;
+using SeatsioDotNet.Events;
 using Xunit;
 
 namespace SeatsioDotNet.Test.Events;
@@ -52,5 +54,33 @@ public class RetrieveEventTest : SeatsioClientTest
         Assert.Null(season.UpdatedOn);
         Assert.Equal(TestChartCategories, season.Categories);
         Assert.Null(season.PartialSeasonKeysForEvent);
+    }
+
+    [Fact]
+    public async Task SeasonDataOfEventInSeason()
+    {
+        var chartKey = CreateTestChart();
+        var season = await Client.Seasons.CreateAsync(chartKey,
+            priceModifiers: new[] {new PriceModifier("aisle", "Aisle", "#00AAFF")},
+            objectPriceModifiers: new Dictionary<string, string> {{"A-1", "aisle"}});
+        var events = await Client.Seasons.CreateEventsAsync(season.Key, numberOfEvents: 1);
+        await Client.Events.UpdateAsync(events[0].Key, new UpdateEventParams()
+            .WithObjectPriceModifiers(new Dictionary<string, string> {{"A-2", "aisle"}}));
+
+        var retrievedEvent = await Client.Events.RetrieveAsync(events[0].Key);
+
+        Assert.Equal(new Dictionary<string, string> {{"A-1", "aisle"}}, retrievedEvent.Season.ObjectPriceModifiers);
+        Assert.Equal(new Dictionary<string, string> {{"A-2", "aisle"}}, retrievedEvent.OwnObjectPriceModifiers);
+    }
+
+    [Fact]
+    public async Task NoSeasonDataForEventOutsideSeason()
+    {
+        var chartKey = CreateTestChart();
+        var evnt = await Client.Events.CreateAsync(chartKey);
+
+        var retrievedEvent = await Client.Events.RetrieveAsync(evnt.Key);
+
+        Assert.Null(retrievedEvent.Season);
     }
 }

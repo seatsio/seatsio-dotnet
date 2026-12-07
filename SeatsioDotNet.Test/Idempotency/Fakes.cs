@@ -145,8 +145,32 @@ internal sealed class FakeHandler : HttpMessageHandler
 
     public static Action<HttpResponseMessage> Status(string value) => r => r.Headers.TryAddWithoutValidation("Idempotency-Key-Status", value);
 
+    // The status line and headers arrive, but reading the body fails.
+    public static HttpResponseMessage BodyFails(HttpStatusCode status, string keyStatus = null)
+    {
+        var response = new HttpResponseMessage(status) { Content = new FailingContent() };
+        if (keyStatus != null)
+        {
+            Status(keyStatus)(response);
+        }
+
+        return response;
+    }
+
     public static Exception ConnectionRefused() => new HttpRequestException(HttpRequestError.ConnectionError, "Connection refused");
 
     public static Exception ConnectionReset() => new HttpRequestException(HttpRequestError.ResponseEnded, "Connection reset",
         new System.IO.IOException("reset"));
+}
+
+internal sealed class FailingContent : HttpContent
+{
+    protected override Task SerializeToStreamAsync(System.IO.Stream stream, TransportContext context) =>
+        throw new System.IO.IOException("The response ended prematurely");
+
+    protected override bool TryComputeLength(out long length)
+    {
+        length = 0;
+        return false;
+    }
 }

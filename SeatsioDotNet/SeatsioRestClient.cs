@@ -119,8 +119,43 @@ public class SeatsioRestClient : RestClient, IRestClient
 
         for (var retryCount = 0;; retryCount++)
         {
-            request.Interceptors = callerInterceptors?.ToList();
-            var response = await innerClient.ExecuteAsync(request, cancellationToken);
+            var body = new BodyBuffering(BodyTimeout(request));
+            request.CompletionOption = HttpCompletionOption.ResponseHeadersRead;
+            request.Interceptors = new List<RestSharp.Interceptors.Interceptor> { body }.Concat(callerInterceptors ?? Enumerable.Empty<RestSharp.Interceptors.Interceptor>()).ToList();
+            RestResponse response;
+            try
+            {
+                response = await innerClient.ExecuteAsync(request, cancellationToken);
+            }
+            catch (BodyBuffering.BodyFailedException) when (body.Failure != null)
+            {
+                response = new RestResponse(request)
+                {
+                    ResponseStatus = body.TimedOut ? ResponseStatus.TimedOut : ResponseStatus.Error,
+                    ErrorMessage = body.Failure.Message,
+                    ErrorException = body.Failure
+                };
+                if (call != null && WasRedirected(request, body.AnsweredFrom))
+                {
+                    call.Redirected(body.Status);
+                    Fail(request, call, SeatsioException.FromRedirectedWrite(
+                        request.Method + " " + DescribeUrl(request), body.AnsweredFrom, key, call.Window));
+                    return response;
+                }
+
+                call?.AnsweredWithoutBody(body.Status);
+                var mayRetryAfterLostBody = call?.MayRetryAfterTransportFailure(false) ?? false;
+                if (!cancellationToken.IsCancellationRequested && mayRetryAfterLostBody &&
+                    await WaitBeforeRetry(retryCount, State.MaxRetriesFor(handlerMaxRetries), call, null, TimeSpan.Zero, cancellationToken))
+                {
+                    continue;
+                }
+
+                Fail(request, call, SeatsioException.FromConnectionFailure(
+                    request.Method + " " + DescribeUrl(request), body.Failure, body.TimedOut, false, key,
+                    call?.RouteHonorsKeys ?? false, call?.MayHaveRun ?? false, call?.Window));
+                return response;
+            }
 
             if ((int) response.StatusCode == 0)
             {
@@ -147,7 +182,7 @@ public class SeatsioRestClient : RestClient, IRestClient
             }
 
             var status = ResponseInspection.Status(response);
-            if (call != null && WasRedirected(request, response))
+            if (call != null && WasRedirected(request, response.ResponseUri))
             {
                 call.Redirected(status);
                 Fail(request, call, SeatsioException.FromRedirectedWrite(
@@ -295,16 +330,22 @@ public class SeatsioRestClient : RestClient, IRestClient
         return request.Method.ToString().ToUpperInvariant() + " " + path;
     }
 
-    private bool WasRedirected(RestRequest request, RestResponse response)
+    private TimeSpan BodyTimeout(RestRequest request)
     {
-        if (response.ResponseUri == null)
+        var timeout = request.Timeout ?? _options.Timeout ?? TimeSpan.FromSeconds(100);
+        return _httpClient.Timeout != Timeout.InfiniteTimeSpan && _httpClient.Timeout < timeout ? _httpClient.Timeout : timeout;
+    }
+
+    private bool WasRedirected(RestRequest request, Uri answeredFrom)
+    {
+        if (answeredFrom == null)
         {
             return false;
         }
 
         try
         {
-            return this.BuildUri(request).GetLeftPart(UriPartial.Path) != response.ResponseUri.GetLeftPart(UriPartial.Path);
+            return this.BuildUri(request).GetLeftPart(UriPartial.Path) != answeredFrom.GetLeftPart(UriPartial.Path);
         }
         catch (Exception)
         {

@@ -61,6 +61,14 @@ internal sealed class WriteCall
         }
     }
 
+    // The headers arrived but the body could not be read: the write reached the server, and the status it
+    // carries counts, before deciding whether to resend.
+    public void AnsweredWithoutBody(IdempotencyKeyStatus? status)
+    {
+        _state.Remember(Route, status, _ignoredCountAtStart);
+        _keyHistory?.WriteMayHaveReachedServer(_ownWindow);
+    }
+
     // The status of a redirected write comes from the redirect's target, so it can take trust away from the
     // route but never give it.
     public void Redirected(IdempotencyKeyStatus? status)

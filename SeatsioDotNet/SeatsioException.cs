@@ -45,6 +45,10 @@ public class SeatsioException : Exception
 
     internal bool WindowBoundsTheKey { private get; set; }
 
+    // How many ignored statuses the client had seen when this exception was thrown. A client derived from it
+    // refuses to send once it has seen more.
+    internal long IgnoredCountWhenThrown { get; set; }
+
     // The window a client derived with WithIdempotencyKey(exception) inherits. It can be set when the outcome is
     // known: an earlier write with the same chosen key may still bound the key.
     internal IdempotencyKeyWindow WindowToInherit => OutcomeIsUnknown || WindowBoundsTheKey ? _window : null;
@@ -136,6 +140,17 @@ public class SeatsioException : Exception
     {
         var exception = new SeatsioException(
             "The idempotency key window of the original request has closed: the server may have forgotten the key, so retrying with it could execute the request twice.",
+            (Exception) null);
+        exception.IdempotencyKey = idempotencyKey;
+        exception.OutcomeIsUnknown = true;
+        exception._window = window;
+        return exception;
+    }
+
+    internal static SeatsioException FromUntrustedKey(Guid? idempotencyKey, IdempotencyKeyWindow window)
+    {
+        var exception = new SeatsioException(
+            "The server has since answered that it ignores idempotency keys, so retrying with key " + idempotencyKey + " could execute the request twice.",
             (Exception) null);
         exception.IdempotencyKey = idempotencyKey;
         exception.OutcomeIsUnknown = true;

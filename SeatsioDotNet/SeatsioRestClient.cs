@@ -31,6 +31,7 @@ public class SeatsioRestClient : RestClient, IRestClient
     private readonly RestClient _writeClient;
     private readonly Guid? _idempotencyKey;
     private readonly KeyHistory _keyHistory;
+    private readonly long? _ignoredCountOfTheException;
 
     internal SharedIdempotencyState State { get; }
 
@@ -40,7 +41,7 @@ public class SeatsioRestClient : RestClient, IRestClient
     }
 
     internal SeatsioRestClient(RestClientOptions restClientOptions, HttpClient httpClient, SharedIdempotencyState state,
-        Guid? idempotencyKey, IdempotencyKeyWindow inheritedWindow)
+        Guid? idempotencyKey, IdempotencyKeyWindow inheritedWindow, long? ignoredCountOfTheException = null)
         : base(httpClient, restClientOptions, configureSerialization: ConfigureSerialization)
     {
         _options = restClientOptions;
@@ -52,11 +53,14 @@ public class SeatsioRestClient : RestClient, IRestClient
         State = state;
         _idempotencyKey = idempotencyKey;
         _keyHistory = idempotencyKey != null ? new KeyHistory(inheritedWindow) : null;
+        _ignoredCountOfTheException = ignoredCountOfTheException;
     }
 
-    internal SeatsioRestClient Derive(Guid idempotencyKey, IdempotencyKeyWindow inheritedWindow)
+    // ignoredCountOfTheException: set for a client derived from an exception. Its writes are not sent once the
+    // server has answered ignored since that exception was thrown.
+    internal SeatsioRestClient Derive(Guid idempotencyKey, IdempotencyKeyWindow inheritedWindow, long? ignoredCountOfTheException = null)
     {
-        var derived = new SeatsioRestClient(_options, _httpClient, State, idempotencyKey, inheritedWindow);
+        var derived = new SeatsioRestClient(_options, _httpClient, State, idempotencyKey, inheritedWindow, ignoredCountOfTheException);
         foreach (var parameter in DefaultParametersMissingFrom(derived.DefaultParameters))
         {
             derived.DefaultParameters.AddParameter(parameter);
@@ -190,13 +194,21 @@ public class SeatsioRestClient : RestClient, IRestClient
 
     private WriteCall PrepareWrite(RestRequest request)
     {
-        var windowOfFirstSentWrite = _keyHistory?.WindowOfFirstSentWrite;
-        if (windowOfFirstSentWrite is { IsOpen: false })
+        var boundingWindow = _keyHistory?.EarliestWindowBounding(null);
+        if (boundingWindow != null)
         {
-            throw SeatsioException.FromClosedWindow(_idempotencyKey, windowOfFirstSentWrite);
+            if (!boundingWindow.IsOpen)
+            {
+                throw WithIgnoredCount(SeatsioException.FromClosedWindow(_idempotencyKey, boundingWindow));
+            }
+
+            if (State.IgnoredCount > _ignoredCountOfTheException)
+            {
+                throw WithIgnoredCount(SeatsioException.FromUntrustedKey(_idempotencyKey, boundingWindow));
+            }
         }
 
-        var call = new WriteCall(State, Route(request), _keyHistory, windowOfFirstSentWrite);
+        var call = new WriteCall(State, Route(request), _keyHistory, boundingWindow);
         request.AddOrUpdateHeader(IdempotencyKeyHeader, (_idempotencyKey ?? Guid.NewGuid()).ToString());
         return call;
     }
@@ -251,10 +263,16 @@ public class SeatsioRestClient : RestClient, IRestClient
         return MayStillRetry(call, deadline);
     }
 
-    private static void Fail(RestRequest request, WriteCall call, SeatsioException exception)
+    private void Fail(RestRequest request, WriteCall call, SeatsioException exception)
     {
         exception.WindowBoundsTheKey = call?.WindowBoundsTheKey ?? false;
-        Failures.AddOrUpdate(request, exception);
+        Failures.AddOrUpdate(request, WithIgnoredCount(exception));
+    }
+
+    private SeatsioException WithIgnoredCount(SeatsioException exception)
+    {
+        exception.IgnoredCountWhenThrown = State.IgnoredCount;
+        return exception;
     }
 
     private bool MayStillRetry(WriteCall call, TimeSpan? deadline) =>

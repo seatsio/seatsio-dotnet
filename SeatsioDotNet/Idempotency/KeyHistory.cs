@@ -4,7 +4,8 @@ namespace SeatsioDotNet.Idempotency;
 
 // The writes made with one chosen key. The server times the key from the first write that reached it, so every
 // write and retry with the key is bounded by the earliest window that may have reached the server, including
-// that of a write still in flight, whatever order the answers come back in.
+// that of a write still in flight, whatever order the answers come back in. A write in flight counts before it
+// is known to have reached the server; once it finishes without reaching it, it stops counting.
 internal sealed class KeyHistory
 {
     private readonly object _lock = new();
@@ -14,17 +15,6 @@ internal sealed class KeyHistory
     public KeyHistory(IdempotencyKeyWindow windowOfFirstSentWrite)
     {
         _windowOfFirstSentWrite = windowOfFirstSentWrite;
-    }
-
-    public IdempotencyKeyWindow WindowOfFirstSentWrite
-    {
-        get
-        {
-            lock (_lock)
-            {
-                return _windowOfFirstSentWrite;
-            }
-        }
     }
 
     public void Sending(IdempotencyKeyWindow window)

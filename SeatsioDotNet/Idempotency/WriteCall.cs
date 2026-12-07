@@ -10,14 +10,16 @@ internal sealed class WriteCall
     private readonly KeyHistory _keyHistory;
     private readonly IdempotencyKeyWindow _ownWindow;
 
-    public WriteCall(SharedIdempotencyState state, string route, KeyHistory keyHistory, IdempotencyKeyWindow inheritedWindow)
+    // boundingWindow: the earliest window of an earlier write with the same chosen key, recorded or still in
+    // flight. That write may have run, so this one starts as if it may have run too.
+    public WriteCall(SharedIdempotencyState state, string route, KeyHistory keyHistory, IdempotencyKeyWindow boundingWindow)
     {
         _state = state;
         Route = route;
         _ignoredCountAtStart = state.IgnoredCount;
         _keyHistory = keyHistory;
-        _ownWindow = inheritedWindow ?? new IdempotencyKeyWindow(state.Clock);
-        MayHaveRun = inheritedWindow != null;
+        _ownWindow = new IdempotencyKeyWindow(state.Clock);
+        MayHaveRun = boundingWindow != null;
         _keyHistory?.Sending(_ownWindow);
     }
 

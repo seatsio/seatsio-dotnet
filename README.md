@@ -259,7 +259,7 @@ Passing in 0 disables retries completely. In that case, the client will never re
 A `SeatsioException` tells you whether the request may have been executed:
 
 - `OutcomeIsUnknown` is `false`: the request was not executed.
-- `OutcomeIsUnknown` is `true` and `IsSafeToRetryWithSameKey` is `true`: repeat the call with the same idempotency key. The server executes it at most once. This is only possible within 5 minutes of the first attempt: after that, the call fails before it is sent, with a `SeatsioException` whose `IsSafeToRetryWithSameKey` is `false`.
+- `OutcomeIsUnknown` is `true` and `IsSafeToRetryWithSameKey` is `true`: repeat the call with the same idempotency key. The server executes it at most once. This is only possible within 5 minutes of the first attempt: after that, the call fails before it is sent, with a `SeatsioException` whose `IsSafeToRetryWithSameKey` is `false`. It also fails that way, without being sent, if the server has answered `Idempotency-Key-Status: ignored` to any write since `e` was thrown, because the key can no longer be trusted.
 
   ```csharp
   try
@@ -282,7 +282,7 @@ You can also choose the key yourself. Every write made through the returned clie
 var keyedClient = client.WithIdempotencyKey(Guid.NewGuid());
 ```
 
-The key's 5-minute window starts at the first write through that client that may have reached the server. When several writes go through it at once, the one that started first sets the window, whichever is answered first. Later writes through it count as retries with the same key: the client retries them only within that window, and once it has closed, they fail before they are sent. A client made with `WithIdempotencyKey(e)` from the exception of one of these writes keeps that window too.
+The key's 5-minute window starts at the first write through that client that may have reached the server. When several writes go through it at once, the one that started first sets the window, whichever is answered first, and even while it is still waiting for its answer. Later writes through it count as retries with the same key: the client retries them only within that window, and once it has closed, they fail before they are sent. A client made with `WithIdempotencyKey(e)` from the exception of one of these writes keeps that window too.
 
 A client returned by `WithIdempotencyKey` shares its maximum number of retries with the original client: calling `SetMaxRetries` on either one changes it for both.
 

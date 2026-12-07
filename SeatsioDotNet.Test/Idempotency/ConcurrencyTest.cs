@@ -87,6 +87,59 @@ public class ConcurrencyTest : IdempotencyTestBase
     }
 
     [Fact]
+    public async Task AChosenKeyFailsBeforeSendingWhenTheWindowOfAWriteStillInFlightHasClosed()
+    {
+        var keyedClient = Client.WithIdempotencyKey(System.Guid.NewGuid());
+        var releaseFirst = new TaskCompletionSource();
+        Handler.Then(_ =>
+        {
+            releaseFirst.Task.Wait();
+            return Answer("executed");
+        }).Then(_ => Answer("executed"));
+
+        var first = Task.Run(() => Write(keyedClient));
+        await UntilSent(1);
+        Clock.Advance(IdempotencyKeyWindow.Length + System.TimeSpan.FromMilliseconds(1));
+        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Write(keyedClient));
+        releaseFirst.SetResult();
+        await first;
+
+        Assert.Equal(1, Handler.Count);
+        Assert.True(e.OutcomeIsUnknown);
+        Assert.False(e.IsSafeToRetryWithSameKey);
+    }
+
+    [Fact]
+    public async Task AChosenKeyKeepsTheWindowOfAWriteStillInFlightForALaterConcurrentWrite()
+    {
+        var keyedClient = Client.WithIdempotencyKey(System.Guid.NewGuid());
+        Handler.Then(_ => Answer("executed"));
+        await Write();
+        var releaseFirst = new TaskCompletionSource();
+        Handler.Then(_ =>
+        {
+            releaseFirst.Task.Wait();
+            return Answer("executed");
+        }).ThenThrow(FakeHandler.ConnectionReset).Then(_ => Answer("replayed"));
+        Clock.BeforeSleep = _ =>
+        {
+            Clock.Advance(System.TimeSpan.FromMinutes(2));
+            return Task.CompletedTask;
+        };
+
+        var first = Task.Run(() => Write(keyedClient));
+        await UntilSent(2);
+        Clock.Advance(System.TimeSpan.FromMinutes(4));
+        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Write(keyedClient));
+        releaseFirst.SetResult();
+        await first;
+
+        Assert.Equal(3, Handler.Count);
+        Assert.True(e.OutcomeIsUnknown);
+        Assert.False(e.IsSafeToRetryWithSameKey);
+    }
+
+    [Fact]
     public async Task AClientDerivedFromALaterWritesKnownOutcomeKeepsTheWindowOfAnEarlierWriteStillInFlight()
     {
         var keyedClient = Client.WithIdempotencyKey(System.Guid.NewGuid());
@@ -96,7 +149,7 @@ public class ConcurrencyTest : IdempotencyTestBase
         {
             releaseFirst.Task.Wait();
             return Answer("executed");
-        }).Then(HttpStatusCode.TooManyRequests, FakeHandler.Errors("RATE_LIMIT_EXCEEDED"));
+        }).Then(HttpStatusCode.TooManyRequests, FakeHandler.Errors("RATE_LIMIT_EXCEEDED"), FakeHandler.Status("executed"));
 
         var first = Task.Run(() => Write(keyedClient));
         await UntilSent(1);

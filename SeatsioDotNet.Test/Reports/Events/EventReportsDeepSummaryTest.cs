@@ -1,4 +1,5 @@
-﻿using System.Threading.Tasks;
+﻿using System.Collections.Generic;
+using System.Threading.Tasks;
 using SeatsioDotNet.Events;
 using Xunit;
 using static SeatsioDotNet.EventReports.EventObjectInfo;
@@ -141,5 +142,22 @@ public class EventReportsDeepSummaryTest : SeatsioClientTest
         Assert.Equal(232, report[NoChannel].Count);
         Assert.Equal(116, report[NoChannel].byCategoryLabel["Cat1"].Count);
         Assert.Equal(116, report[NoChannel].byCategoryLabel["Cat1"].bySection[NoSection]);
+    }
+
+    [Fact]
+    public async Task DeepSummaryByPriceModifier()
+    {
+        var chartKey = CreateTestChart();
+        var evnt = await Client.Events.CreateAsync(chartKey, new CreateEventParams()
+            .WithPriceModifiers(new[] {new PriceModifier("gold", "Gold")})
+            .WithObjectPriceModifiers(new Dictionary<string, string> {{"A-1", "gold"}, {"A-2", "gold"}}));
+        await Client.Events.BookAsync(evnt.Key, new[] {new ObjectProperties("A-1")});
+
+        var report = await Client.EventReports.DeepSummaryByPriceModifierAsync(evnt.Key);
+
+        Assert.Equal(2, report["gold"].Count);
+        Assert.Equal(2, report["gold"].byCategoryKey["9"].Count);
+        Assert.Equal(1, report["gold"].byCategoryKey["9"].byStatus[Booked]);
+        Assert.Equal(230, report[NoPriceModifier].Count);
     }
 }

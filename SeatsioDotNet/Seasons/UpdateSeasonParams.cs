@@ -10,6 +10,20 @@ public class UpdateSeasonParams
     public TableBookingConfig TableBookingConfig { get; set; }
     public Dictionary<string, object> ObjectCategories { get; set; }
     public Category[] Categories { get; set; }
+    public PriceModifier[] PriceModifiers { get; set; }
+    private Dictionary<string, string> _objectPriceModifiers;
+
+    public Dictionary<string, string> ObjectPriceModifiers
+    {
+        get => _objectPriceModifiers;
+        set
+        {
+            _objectPriceModifiers = value;
+            ObjectPriceModifiersSet = true;
+        }
+    }
+
+    internal bool ObjectPriceModifiersSet { get; private set; }
     public bool? ForSalePropagated { get; set; }
 
     public UpdateSeasonParams WithKey(string key)
@@ -39,6 +53,18 @@ public class UpdateSeasonParams
     public UpdateSeasonParams WithCategories(Category[] categories)
     {
         Categories = categories;
+        return this;
+    }
+
+    public UpdateSeasonParams WithPriceModifiers(PriceModifier[] priceModifiers)
+    {
+        PriceModifiers = priceModifiers;
+        return this;
+    }
+
+    public UpdateSeasonParams WithObjectPriceModifiers(Dictionary<string, string> objectPriceModifiers)
+    {
+        ObjectPriceModifiers = objectPriceModifiers;
         return this;
     }
 

@@ -61,6 +61,16 @@ public class Events
             requestBody.Add("categories", p.Categories);
         }
 
+        if (p.PriceModifiers != null)
+        {
+            requestBody.Add("priceModifiers", p.PriceModifiers.Select(pm => pm.AsDictionary()).ToList());
+        }
+
+        if (p.ObjectPriceModifiers != null)
+        {
+            requestBody.Add("objectPriceModifiers", p.ObjectPriceModifiers);
+        }
+
         if (p.Channels != null)
         {
             requestBody.Add("channels", p.Channels.Select(c => c.ToJsonObject()).ToList());
@@ -111,6 +121,16 @@ public class Events
             if (param.Categories != null)
             {
                 e.Add("categories", param.Categories);
+            }
+
+            if (param.PriceModifiers != null)
+            {
+                e.Add("priceModifiers", param.PriceModifiers.Select(pm => pm.AsDictionary()).ToList());
+            }
+
+            if (param.ObjectPriceModifiers != null)
+            {
+                e.Add("objectPriceModifiers", param.ObjectPriceModifiers);
             }
 
             if (param.Channels != null)
@@ -165,6 +185,16 @@ public class Events
             requestBody.Add("categories", p.Categories);
         }
 
+        if (p.PriceModifiers != null)
+        {
+            requestBody.Add("priceModifiers", p.PriceModifiers.Select(pm => pm.AsDictionary()).ToList());
+        }
+
+        if (p.ObjectPriceModifiersSet)
+        {
+            requestBody.Add("objectPriceModifiers", p.ObjectPriceModifiers);
+        }
+
         if (p.IsInThePast != null)
         {
             requestBody.Add("isInThePast", p.IsInThePast);
@@ -174,6 +204,18 @@ public class Events
             .AddUrlSegment("key", eventKey)
             .AddJsonBody(requestBody);
         AssertOk(await _restClient.ExecuteAsync<object>(restRequest, cancellationToken));
+    }
+
+    public async Task RemovePriceModifiersAsync(string eventKey, CancellationToken cancellationToken = default)
+    {
+        await UpdateAsync(eventKey, new UpdateEventParams()
+            .WithPriceModifiers(new PriceModifier[] { })
+            .WithObjectPriceModifiers(new Dictionary<string, string>()), cancellationToken);
+    }
+
+    public async Task RemoveObjectPriceModifiersAsync(string eventKey, CancellationToken cancellationToken = default)
+    {
+        await UpdateAsync(eventKey, new UpdateEventParams().WithObjectPriceModifiers(new Dictionary<string, string>()), cancellationToken);
     }
 
     public async Task DeleteAsync(string eventKey, CancellationToken cancellationToken = default)

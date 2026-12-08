@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using SeatsioDotNet.Charts;
+using SeatsioDotNet.EventReports;
 using SeatsioDotNet.Events;
 using Xunit;
 
@@ -138,5 +139,118 @@ public class UpdateEventTest : SeatsioClientTest
         await Client.Events.UpdateAsync("event1", new UpdateEventParams().WithIsInThePast(true));
         var retrievedEvent1 = await Client.Events.RetrieveAsync("event1");
         Assert.True(retrievedEvent1.IsInThePast);
+    }
+
+    [Fact]
+    public async Task UpdatePriceModifiers()
+    {
+        var chartKey = CreateTestChart();
+        var evnt = await Client.Events.CreateAsync(chartKey, new CreateEventParams()
+            .WithPriceModifiers(new[] {new PriceModifier("gold", "Gold", "#FFD700")})
+            .WithObjectPriceModifiers(new Dictionary<string, string> {{"A-1", "gold"}}));
+
+        var newPriceModifiers = new[] {new PriceModifier("aisle", "Aisle", "#00AAFF")};
+        var newObjectPriceModifiers = new Dictionary<string, string> {{"A-2", "aisle"}};
+        await Client.Events.UpdateAsync(evnt.Key, new UpdateEventParams().WithPriceModifiers(newPriceModifiers).WithObjectPriceModifiers(newObjectPriceModifiers));
+
+        var retrievedEvent = await Client.Events.RetrieveAsync(evnt.Key);
+        Assert.Equal(newPriceModifiers, retrievedEvent.PriceModifiers);
+        Assert.Equal(newObjectPriceModifiers, retrievedEvent.ObjectPriceModifiers);
+    }
+
+    [Fact]
+    public async Task RemoveObjectPriceModifiers()
+    {
+        var chartKey = CreateTestChart();
+        var priceModifiers = new[] {new PriceModifier("gold", "Gold", "#FFD700")};
+        var evnt = await Client.Events.CreateAsync(chartKey, new CreateEventParams()
+            .WithPriceModifiers(priceModifiers)
+            .WithObjectPriceModifiers(new Dictionary<string, string> {{"A-1", "gold"}}));
+
+        await Client.Events.UpdateAsync(evnt.Key, new UpdateEventParams().WithObjectPriceModifiers(new Dictionary<string, string>()));
+
+        var retrievedEvent = await Client.Events.RetrieveAsync(evnt.Key);
+        Assert.Null(retrievedEvent.ObjectPriceModifiers);
+        Assert.Equal(priceModifiers, retrievedEvent.PriceModifiers);
+    }
+
+    [Fact]
+    public async Task OmittedPriceModifiersAreKept()
+    {
+        var chartKey = CreateTestChart();
+        var priceModifiers = new[] {new PriceModifier("gold", "Gold", "#FFD700")};
+        var objectPriceModifiers = new Dictionary<string, string> {{"A-1", "gold"}};
+        var evnt = await Client.Events.CreateAsync(chartKey, new CreateEventParams().WithPriceModifiers(priceModifiers).WithObjectPriceModifiers(objectPriceModifiers));
+
+        await Client.Events.UpdateAsync(evnt.Key, new UpdateEventParams().WithName("new name"));
+
+        var retrievedEvent = await Client.Events.RetrieveAsync(evnt.Key);
+        Assert.Equal(priceModifiers, retrievedEvent.PriceModifiers);
+        Assert.Equal(objectPriceModifiers, retrievedEvent.ObjectPriceModifiers);
+    }
+
+    [Fact]
+    public async Task RemoveObjectPriceModifiersWithNull()
+    {
+        var chartKey = CreateTestChart();
+        var evnt = await Client.Events.CreateAsync(chartKey, new CreateEventParams()
+            .WithPriceModifiers(new[] {new PriceModifier("gold", "Gold", "#FFD700")})
+            .WithObjectPriceModifiers(new Dictionary<string, string> {{"A-1", "gold"}}));
+
+        await Client.Events.UpdateAsync(evnt.Key, new UpdateEventParams().WithObjectPriceModifiers(null));
+
+        var retrievedEvent = await Client.Events.RetrieveAsync(evnt.Key);
+        Assert.Null(retrievedEvent.ObjectPriceModifiers);
+    }
+
+    [Fact]
+    public async Task RemovePriceModifiersMethod()
+    {
+        var chartKey = CreateTestChart();
+        var evnt = await Client.Events.CreateAsync(chartKey, new CreateEventParams()
+            .WithPriceModifiers(new[] {new PriceModifier("aisle", "Aisle", "#00AAFF")})
+            .WithObjectPriceModifiers(new Dictionary<string, string> {{"A-1", "aisle"}}));
+
+        await Client.Events.RemovePriceModifiersAsync(evnt.Key);
+
+        var retrievedEvent = await Client.Events.RetrieveAsync(evnt.Key);
+        Assert.Empty(retrievedEvent.PriceModifiers);
+        Assert.Null(retrievedEvent.ObjectPriceModifiers);
+    }
+
+    [Fact]
+    public async Task RemoveObjectPriceModifiersMethod()
+    {
+        var chartKey = CreateTestChart();
+        var priceModifiers = new[] {new PriceModifier("aisle", "Aisle", "#00AAFF")};
+        var evnt = await Client.Events.CreateAsync(chartKey, new CreateEventParams()
+            .WithPriceModifiers(priceModifiers)
+            .WithObjectPriceModifiers(new Dictionary<string, string> {{"A-1", "aisle"}}));
+
+        await Client.Events.RemoveObjectPriceModifiersAsync(evnt.Key);
+
+        var retrievedEvent = await Client.Events.RetrieveAsync(evnt.Key);
+        Assert.Null(retrievedEvent.ObjectPriceModifiers);
+        Assert.Equal(priceModifiers, retrievedEvent.PriceModifiers);
+    }
+
+    [Fact]
+    public async Task RemovePriceModifiersOfEventInSeasonKeepsTheSeasonsPriceModifiers()
+    {
+        var chartKey = CreateTestChart();
+        var priceModifiers = new[] {new PriceModifier("aisle", "Aisle", "#00AAFF")};
+        var season = await Client.Seasons.CreateAsync(chartKey,
+            priceModifiers: priceModifiers,
+            objectPriceModifiers: new Dictionary<string, string> {{"A-1", "aisle"}});
+        var events = await Client.Seasons.CreateEventsAsync(season.Key, numberOfEvents: 1);
+        await Client.Events.UpdateAsync(events[0].Key, new UpdateEventParams()
+            .WithObjectPriceModifiers(new Dictionary<string, string> {{"A-1", EventObjectInfo.NoPriceModifier}}));
+
+        await Client.Events.RemovePriceModifiersAsync(events[0].Key);
+
+        var retrievedEvent = await Client.Events.RetrieveAsync(events[0].Key);
+        Assert.Equal(priceModifiers, retrievedEvent.PriceModifiers);
+        Assert.Equal(new Dictionary<string, string> {{"A-1", "aisle"}}, retrievedEvent.ObjectPriceModifiers);
+        Assert.Null(retrievedEvent.OwnObjectPriceModifiers);
     }
 }

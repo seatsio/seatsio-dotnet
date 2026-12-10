@@ -12,17 +12,8 @@ public class SeatsioException : Exception
     public readonly List<SeatsioApiError> Errors;
     public readonly string RequestId;
 
-    /// <summary>
-    /// The <c>Idempotency-Key</c> sent with a write (any request other than <c>GET</c>, <c>HEAD</c> or
-    /// <c>OPTIONS</c>), or <c>null</c> for other requests.
-    /// </summary>
     public Guid? IdempotencyKey { get; internal set; }
 
-    /// <summary>
-    /// <c>true</c> when this is a write that may or may not have been executed: an attempt's response was lost, or
-    /// was a <c>5xx</c>, a redirect or <c>IDEMPOTENCY_KEY_IN_USE</c>, and no later attempt got a definite answer.
-    /// Retrying it by hand with <c>client.WithIdempotencyKey(e.IdempotencyKey.Value)</c> is safe.
-    /// </summary>
     public bool OutcomeIsUnknown { get; internal set; }
 
     protected SeatsioException(List<SeatsioApiError> errors, string requestId) : base(
@@ -78,13 +69,11 @@ public class SeatsioException : Exception
         return new SeatsioException(errorResponse.Errors, errorResponse.RequestId);
     }
 
-    // outcomeIsUnknown: whether a write may or may not have run; ignored for requests without an idempotency key
     internal static SeatsioException From(RestResponse response, Guid? idempotencyKey, bool outcomeIsUnknown)
     {
         return WithKey(From(response), idempotencyKey, outcomeIsUnknown);
     }
 
-    // No response arrived: the request was never sent, or the response was lost.
     internal static SeatsioException FromConnectionFailure(string request, Exception failure, Guid? idempotencyKey, bool outcomeIsUnknown)
     {
         var exception = failure is OperationCanceledException or TimeoutException

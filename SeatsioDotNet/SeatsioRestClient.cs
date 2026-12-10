@@ -13,19 +13,14 @@ using RestSharp.Serializers.Json;
 using SeatsioDotNet;
 using SeatsioDotNet.Util;
 
-/// <summary>
-/// Sends every write (any request other than <c>GET</c>, <c>HEAD</c> or <c>OPTIONS</c>) with an
-/// <c>Idempotency-Key</c>, and retries failed requests. The server executes a write at most once per key, so a write is
-/// retried with the same key whenever it may or may not have reached the server.
-/// </summary>
 public class SeatsioRestClient : RestClient, IRestClient
 {
     public const string IdempotencyKeyHeader = "Idempotency-Key";
     public const int DefaultMaxRetries = 5;
 
     private static readonly TimeSpan MaxRetryAfter = TimeSpan.FromSeconds(30);
-    // Well inside the 10 minutes for which the server remembers an idempotency key
-    private static readonly TimeSpan RetryDeadline = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan ServerKeyLifetime = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan RetryDeadline = ServerKeyLifetime / 2;
     private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(5);
     private static readonly ConditionalWeakTable<RestRequest, SeatsioException> Failures = new();
 
@@ -34,7 +29,6 @@ public class SeatsioRestClient : RestClient, IRestClient
     private readonly IRetryClock _clock;
     private readonly Guid? _idempotencyKey;
     private readonly RestClient _reads;
-    // Only the retry loop may resend a write, and a redirect on a write is an error, not something to follow.
     private readonly RestClient _writes;
 
     internal int MaxRetries { get; set; }
@@ -58,7 +52,6 @@ public class SeatsioRestClient : RestClient, IRestClient
             (options.Interceptors ?? new()).Append(WriteContent.Instance).ToList()), configureSerialization: ConfigureSerialization);
     }
 
-    // A client that sends idempotencyKey with every write, with the same settings as this one.
     internal SeatsioRestClient WithIdempotencyKey(Guid idempotencyKey)
     {
         var client = new SeatsioRestClient(_options, _httpClient, MaxRetries, _clock, idempotencyKey);
@@ -78,8 +71,7 @@ public class SeatsioRestClient : RestClient, IRestClient
         return options;
     }
 
-    // The exception for a request that failed, after all retries.
-    internal static bool TryGetFailure(RestResponse response, out SeatsioException failure)
+    internal static bool TryGetFailureAfterRetries(RestResponse response, out SeatsioException failure)
     {
         failure = null;
         return response.Request != null && Failures.TryGetValue(response.Request, out failure);
@@ -130,13 +122,11 @@ public class SeatsioRestClient : RestClient, IRestClient
 
         AddMissingDefaultParameters(request);
         var client = isWrite ? _writes : _reads;
-        var deadline = _clock.Elapsed + RetryDeadline;
+        var deadline = _clock.MonotonicElapsed + RetryDeadline;
         var interceptors = request.Interceptors?.ToList();
-        // Set by an attempt that may have run, and kept until a later attempt gets a definite answer
         var outcomeIsUnknown = false;
         for (var retryCount = 0;; retryCount++)
         {
-            // RestSharp adds the client's interceptors to the request's own every time it sends it
             request.Interceptors = interceptors?.ToList();
             var response = await client.ExecuteAsync(request, cancellationToken);
 
@@ -144,7 +134,6 @@ public class SeatsioRestClient : RestClient, IRestClient
             {
                 var failure = response.ErrorException;
                 outcomeIsUnknown = outcomeIsUnknown || !ConnectionFailures.NeverSent(failure);
-                // A cancelled call isn't retried: the wait before the retry ends right away
                 if (!ConnectionFailures.IsRetryable(failure) ||
                     !await WaitBeforeRetry(retryCount, TimeSpan.Zero, deadline, cancellationToken))
                 {
@@ -162,7 +151,7 @@ public class SeatsioRestClient : RestClient, IRestClient
             }
 
             outcomeIsUnknown = OutcomeIsUnknownAfter(response, outcomeIsUnknown);
-            if (!IsRetryable(response) || !await WaitBeforeRetry(retryCount, RetryAfter(response), deadline, cancellationToken))
+            if (!IsRetryable(response) || !await WaitBeforeRetry(retryCount, RetryAfterSeconds(response), deadline, cancellationToken))
             {
                 var status = (int) response.StatusCode;
                 if (status < 200 || status >= 300)
@@ -175,8 +164,6 @@ public class SeatsioRestClient : RestClient, IRestClient
         }
     }
 
-    // A 429 says nothing about earlier attempts. Any other answer to a request with the same key is the outcome of the
-    // write: unknown for a 5xx, a redirect or a key in use, known for the rest.
     private static bool OutcomeIsUnknownAfter(RestResponse response, bool outcomeWasUnknown)
     {
         var status = (int) response.StatusCode;
@@ -208,7 +195,7 @@ public class SeatsioRestClient : RestClient, IRestClient
             delay = retryAfter;
         }
 
-        if (_clock.Elapsed + delay > deadline)
+        if (_clock.MonotonicElapsed + delay > deadline)
         {
             return false;
         }
@@ -224,8 +211,7 @@ public class SeatsioRestClient : RestClient, IRestClient
         }
     }
 
-    // Retry-After in seconds. A value too large to represent counts as longer than any wait.
-    private static TimeSpan RetryAfter(RestResponse response)
+    private static TimeSpan RetryAfterSeconds(RestResponse response)
     {
         var value = response.Headers?
             .FirstOrDefault(h => string.Equals(h.Name, "Retry-After", StringComparison.OrdinalIgnoreCase))?
@@ -240,7 +226,6 @@ public class SeatsioRestClient : RestClient, IRestClient
 
     internal static bool IsWrite(Method method) => method is not (Method.Get or Method.Head or Method.Options);
 
-    // The SDK's own clients add their default headers to this client, which the inner clients don't have.
     private void AddMissingDefaultParameters(RestRequest request)
     {
         foreach (var parameter in DefaultParameters.Where(p => request.Parameters.TryFind(p.Name!) == null).ToList())
@@ -249,7 +234,6 @@ public class SeatsioRestClient : RestClient, IRestClient
         }
     }
 
-    // A caller's HttpClient may follow redirects in its handler, which RestSharp can't switch off.
     private bool WasRedirected(RestRequest request, RestResponse response)
     {
         if (response.ResponseUri == null)
@@ -282,7 +266,6 @@ public class SeatsioRestClient : RestClient, IRestClient
         return request.Method + " " + url;
     }
 
-    // The caller's options, without ThrowOnAnyError: RestSharp would throw on the first 429 and stop the retries.
     private static RestClientOptions InnerOptions(RestClientOptions options, RedirectOptions redirectOptions, List<RestSharp.Interceptors.Interceptor> interceptors)
     {
         var copy = new RestClientOptions();
@@ -305,8 +288,6 @@ public class SeatsioRestClient : RestClient, IRestClient
         config.UseSerializer(() => new SystemTextJsonSerializer(SeatsioJsonSerializerOptions()));
     }
 
-    // Writes must not follow redirects, so the handler doesn't. A connect timeout shorter than the request timeout
-    // makes a hanging connect fail as never sent rather than as a timeout.
     internal static HttpClient CreateHttpClient()
     {
         return new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false, ConnectTimeout = ConnectTimeout });

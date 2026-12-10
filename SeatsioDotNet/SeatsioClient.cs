@@ -67,12 +67,6 @@ namespace SeatsioDotNet
         {
         }
 
-        /// <summary>
-        /// A client that sends <paramref name="idempotencyKey"/> as the <c>Idempotency-Key</c> of every write
-        /// (any request other than <c>GET</c>, <c>HEAD</c> or <c>OPTIONS</c>), with the same settings as
-        /// this one. Use it for one operation only.
-        /// </summary>
-        /// <exception cref="ArgumentException">when the key is not a version 4 (random) UUID</exception>
         public SeatsioClient WithIdempotencyKey(Guid idempotencyKey)
         {
             if (!IsV4Uuid(idempotencyKey))
@@ -83,9 +77,6 @@ namespace SeatsioDotNet
             return new SeatsioClient(RestClient.WithIdempotencyKey(idempotencyKey));
         }
 
-        /// <summary>
-        /// Sets how often a failed request is retried automatically (5 by default). 0 turns off automatic retries.
-        /// </summary>
         public SeatsioClient SetMaxRetries(int maxRetries)
         {
             ArgumentOutOfRangeException.ThrowIfNegative(maxRetries);
@@ -119,11 +110,6 @@ namespace SeatsioDotNet
     }
 }
 
-/// <summary>
-/// No longer needed: <see cref="SeatsioClient"/> retries failed requests itself, whatever <c>HttpClient</c> it uses.
-/// This handler only turns off redirects, and its <c>maxRetries</c> is ignored: use
-/// <see cref="SeatsioClient.SetMaxRetries"/> instead.
-/// </summary>
 [Obsolete("SeatsioClient retries failed requests itself, whatever HttpClient it uses. maxRetries is ignored: use SeatsioClient.SetMaxRetries(n). " +
           "Pass an HttpClient whose handler has AllowAutoRedirect = false.")]
 public class SeatsioMessageHandler : HttpClientHandler

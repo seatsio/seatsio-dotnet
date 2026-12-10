@@ -90,7 +90,7 @@ public class IdempotencyTest : SeatsioClientTest
         var httpClient = new HttpClient();
         return new FakeServer
         {
-            Dispatch = async (request, count) =>
+            DispatchInsteadOfQueue = async (request, count) =>
             {
                 var forwarded = new HttpRequestMessage(new HttpMethod(request.Method), BaseUrl + request.Path);
                 if (request.Body.Length > 0 || request.Method != "GET")

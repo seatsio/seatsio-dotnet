@@ -252,20 +252,25 @@ public class RetryTest : RetryTestBase
         AssertOneKeyForAllAttempts(2);
     }
 
-    [Theory]
-    [MemberData(nameof(LostResponses))]
-    public async Task ALostResponseOnAReadIsRetried(string lost)
+    [Fact]
+    public async Task AReadThatClosesWithoutAnAnswerIsResentByTheHttpLibraryWithoutAWait()
     {
-        Server.Enqueue(FakeServer.LostResponse(lost)).Always(FakeServer.Ok());
+        Server.Enqueue(FakeServer.ClosesWithoutAnswer()).Always(FakeServer.Ok());
 
         await Get(RestClient());
 
         Assert.Equal(2, Server.RequestCount);
-        // SocketsHttpHandler resends a read without a body by itself when the connection closes before the answer
-        if (lost == "truncated body")
-        {
-            Assert.Single(Clock.Sleeps);
-        }
+    }
+
+    [Fact]
+    public async Task AReadWithATruncatedBodyIsRetriedAfterAWait()
+    {
+        Server.Enqueue(FakeServer.TruncatedBody()).Always(FakeServer.Ok());
+
+        await Get(RestClient());
+
+        Assert.Equal(2, Server.RequestCount);
+        Assert.Single(Clock.Sleeps);
     }
 
     [Theory]
@@ -294,8 +299,6 @@ public class RetryTest : RetryTestBase
         Assert.Equal(1, Server.RequestCount);
     }
 
-    // SocketsHttpHandler resends a request without a body by itself when a reused connection closes before the
-    // answer arrives.
     [Theory]
     [InlineData("Post")]
     [InlineData("Delete")]

@@ -19,7 +19,7 @@ public class RestUtil
 
     private static void AssertSuccess(RestResponse response)
     {
-        if (SeatsioRestClient.TryGetFailure(response, out var failure))
+        if (SeatsioRestClient.TryGetFailureAfterRetries(response, out var failure))
         {
             throw failure;
         }

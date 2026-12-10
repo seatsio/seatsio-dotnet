@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Linq;
 using RestSharp;
 using Xunit;
 
@@ -16,9 +17,9 @@ public class ExponentialBackoffTest : SeatsioClientTest
 
         Assert.Equal(429, (int) response.StatusCode);
 
-        // 5 retries; each waits between half and all of 400, 800, 1600, 3200 and 6400 ms (jitter), so 6200 to 12400 ms in total
         var duration = (DateTimeOffset.Now - start).TotalMilliseconds;
-        Assert.True(duration >= 6200);
+        var minTotalWaitMs = new[] { 400, 800, 1600, 3200, 6400 }.Sum() / 2;
+        Assert.True(duration >= minTotalWaitMs);
         Assert.True(duration < 30000);
     }
 

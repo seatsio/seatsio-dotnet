@@ -10,12 +10,17 @@ using System.Threading.Tasks;
 
 namespace SeatsioDotNet.Test.Retries;
 
-// An HTTP/1.1 server on a real socket that answers each request with the next queued reply, so that tests see what
-// the real HTTP stack does with lost responses, resets and redirects. Connections are kept alive between requests.
 public sealed class FakeServer : IDisposable
 {
-    // Writes the answer to the stream. Returns false to close the connection afterwards.
-    public delegate Task<bool> Reply(Stream stream);
+    public enum AfterReply
+    {
+        KeepConnectionOpen,
+        CloseConnection
+    }
+
+    public delegate Task<AfterReply> Reply(Stream stream);
+
+    public delegate Task<Reply> Dispatcher(RecordedRequest request, int requestCountSoFar);
 
     private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
     private readonly object _lock = new();
@@ -62,11 +67,7 @@ public sealed class FakeServer : IDisposable
         return this;
     }
 
-    // When set, answers every request instead of the queue: gets the request and the number of requests so far.
-    public Func<RecordedRequest, int, Task<Reply>> Dispatch { get; set; }
-
-    // Called before each request is answered, with the number of requests so far.
-    public Action<int> OnRequest { get; set; } = _ => { };
+    public Dispatcher DispatchInsteadOfQueue { get; set; }
 
     public List<RecordedRequest> Requests
     {
@@ -94,7 +95,7 @@ public sealed class FakeServer : IDisposable
         return async stream =>
         {
             await stream.WriteAsync(Encoding.ASCII.GetBytes(head.ToString()).Concat(bytes).ToArray());
-            return true;
+            return AfterReply.KeepConnectionOpen;
         };
     }
 
@@ -112,22 +113,19 @@ public sealed class FakeServer : IDisposable
     public static Reply Redirect(string location) => async stream =>
     {
         await stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\n\r\n"));
-        return true;
+        return AfterReply.KeepConnectionOpen;
     };
 
-    // The request arrives, and the connection closes before any of the answer is sent.
-    public static Reply ClosesWithoutAnswer() => _ => Task.FromResult(false);
+    public static Reply ClosesWithoutAnswer() => _ => Task.FromResult(AfterReply.CloseConnection);
 
-    // The headers and part of the body arrive, then the connection closes.
     public static Reply TruncatedBody() => async stream =>
     {
         await stream.WriteAsync(Encoding.ASCII.GetBytes(
             "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{\"a\": \"cut"));
         await stream.FlushAsync();
-        return false;
+        return AfterReply.CloseConnection;
     };
 
-    // Answers only after the delay, which is longer than the client waits.
     public static Reply AnswersAfter(TimeSpan delay) => async stream =>
     {
         await Task.Delay(delay);
@@ -147,7 +145,6 @@ public sealed class FakeServer : IDisposable
         _ => throw new ArgumentException(name)
     };
 
-    // A URL on which nothing listens, so connecting is refused.
     public static string UrlNobodyListensOn()
     {
         var listener = new TcpListener(IPAddress.Loopback, 0);
@@ -202,22 +199,20 @@ public sealed class FakeServer : IDisposable
                     reply = _replies.Count > 0 ? _replies.Dequeue() : _always ?? Json(404, "\"no reply queued\"");
                 }
 
-                OnRequest(count);
-                if (Dispatch != null)
+                if (DispatchInsteadOfQueue != null)
                 {
-                    reply = await Dispatch(request, count);
+                    reply = await DispatchInsteadOfQueue(request, count);
                 }
 
-                if (!await reply(stream))
+                if (await reply(stream) == AfterReply.CloseConnection)
                 {
                     socket.LingerState = new LingerOption(true, 0);
                     return;
                 }
             }
         }
-        catch (Exception)
+        catch (Exception e) when (e is IOException or ObjectDisposedException or SocketException)
         {
-            // The client went away
         }
     }
 

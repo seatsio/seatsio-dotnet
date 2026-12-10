@@ -15,7 +15,7 @@ internal sealed class FakeClock : IRetryClock
     public Action BeforeSleep { get; set; } = () => { };
     public Action OnSleep { get; set; } = () => { };
 
-    public TimeSpan Elapsed
+    public TimeSpan MonotonicElapsed
     {
         get
         {

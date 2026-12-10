@@ -5,7 +5,6 @@ using RestSharp;
 
 namespace SeatsioDotNet.Util;
 
-// The body of an error response, if it is a JSON object.
 internal sealed class ErrorResponse
 {
     private const string IdempotencyKeyInUse = "IDEMPOTENCY_KEY_IN_USE";

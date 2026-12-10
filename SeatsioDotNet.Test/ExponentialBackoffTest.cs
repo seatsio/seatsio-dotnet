@@ -16,9 +16,10 @@ public class ExponentialBackoffTest : SeatsioClientTest
 
         Assert.Equal(429, (int) response.StatusCode);
 
-        var duration = DateTimeOffset.Now.ToUnixTimeSeconds() - start.ToUnixTimeSeconds();
-        Assert.True(duration > 10);
-        Assert.True(duration < 30);
+        // 5 retries; each waits between half and all of 400, 800, 1600, 3200 and 6400 ms (jitter), so 6200 to 12400 ms in total
+        var duration = (DateTimeOffset.Now - start).TotalMilliseconds;
+        Assert.True(duration >= 6200);
+        Assert.True(duration < 30000);
     }
 
     [Fact]

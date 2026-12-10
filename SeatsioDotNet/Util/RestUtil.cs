@@ -19,6 +19,11 @@ public class RestUtil
 
     private static void AssertSuccess(RestResponse response)
     {
+        if (SeatsioRestClient.TryGetFailureAfterRetries(response, out var failure))
+        {
+            throw failure;
+        }
+
         if (response.ErrorException is TaskCanceledException)
         {
             throw new SeatsioTimeoutException(response.ErrorException);

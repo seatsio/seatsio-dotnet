@@ -315,7 +315,7 @@ public class EventReports
         var restRequest = new RestRequest("/reports/events/{key}.csv", Method.Get)
             .AddUrlSegment("key", eventKey);
         AddSeasonBookingsPropagatedQueryParam(restRequest);
-        var response = await _restClient.ExecuteAsync(restRequest, cancellationToken);
+        var response = await ((IRestClient) _restClient).ExecuteAsync(restRequest, cancellationToken);
         return AssertOkString(response);
     }
 

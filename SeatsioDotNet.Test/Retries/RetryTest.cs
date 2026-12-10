@@ -165,6 +165,73 @@ public class RetryTest : RetryTestBase
     }
 
     [Fact]
+    public async Task AWriteWhoseConnectTimesOutIsRetriedAndHasAKnownOutcome()
+    {
+        var client = ClientThatThrows(() => new TaskCanceledException("connect", new TimeoutException("connect timed out")));
+
+        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Post(client));
+
+        Assert.Equal(2, Clock.Sleeps.Count);
+        Assert.False(e.OutcomeIsUnknown);
+    }
+
+    [Fact]
+    public async Task AWriteWhoseRequestTimesOutHasAnUnknownOutcome()
+    {
+        var client = ClientThatThrows(() => new TaskCanceledException("request", new TimeoutException("request timed out", new TaskCanceledException())));
+
+        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Post(client));
+
+        Assert.Equal(2, Clock.Sleeps.Count);
+        Assert.True(e.OutcomeIsUnknown);
+    }
+
+    private SeatsioRestClient ClientThatThrows(Func<Exception> failure)
+    {
+        return new SeatsioRestClient(new RestClientOptions(Server.Url), new HttpClient(new ThrowingHandler(failure)), 2, Clock, null);
+    }
+
+    private sealed class ThrowingHandler(Func<Exception> failure) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            throw failure();
+        }
+    }
+
+    [Fact]
+    public async Task ADownloadIsRetried()
+    {
+        Server.Enqueue(FakeServer.ServerError()).Enqueue(FakeServer.Json(200, "a,b"));
+
+        var stream = await RestClient().DownloadStreamAsync(new RestRequest("/"));
+
+        Assert.Equal("a,b", await new System.IO.StreamReader(stream).ReadToEndAsync());
+        Assert.Equal(2, Server.RequestCount);
+    }
+
+    [Fact]
+    public async Task AFailedDownloadReturnsNull()
+    {
+        Server.Enqueue(FakeServer.ServerError());
+
+        var stream = await RestClient(0).DownloadStreamAsync(new RestRequest("/"));
+
+        Assert.Null(stream);
+    }
+
+    [Fact]
+    public async Task AFailedDownloadThrowsWithThrowOnAnyError()
+    {
+        Server.Enqueue(FakeServer.ServerError(), 2);
+        var client = new SeatsioRestClient(new RestClientOptions(Server.Url) { ThrowOnAnyError = true }, SeatsioRestClient.CreateHttpClient(), 1, Clock, null);
+
+        await Assert.ThrowsAnyAsync<SeatsioException>(() => client.DownloadStreamAsync(new RestRequest("/")));
+
+        Assert.Equal(2, Server.RequestCount);
+    }
+
+    [Fact]
     public async Task AReadThatIsNeverSentIsRetried()
     {
         await Assert.ThrowsAnyAsync<SeatsioException>(() => Get(RestClient(2, FakeServer.UrlNobodyListensOn())));

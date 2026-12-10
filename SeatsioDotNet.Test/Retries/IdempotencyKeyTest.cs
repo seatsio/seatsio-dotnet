@@ -120,6 +120,8 @@ public class IdempotencyKeyTest : RetryTestBase
         new object[] { FakeServer.Json(500, "{}") },
         new object[] { FakeServer.Json(500, "{\"errors\": []}") },
         new object[] { FakeServer.Json(500, "{\"errors\": null}") },
+        new object[] { FakeServer.Json(500, "{\"errors\": [null]}") },
+        new object[] { FakeServer.Json(400, "{\"errors\": [null, {\"code\": \"EVENT_NOT_FOUND\", \"message\": \"not found\"}]}") },
         new object[] { FakeServer.Json(500, "null") },
         new object[] { FakeServer.Json(500, "malformed") }
     };

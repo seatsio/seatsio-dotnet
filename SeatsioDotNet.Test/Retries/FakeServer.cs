@@ -104,9 +104,21 @@ public sealed class FakeServer : IDisposable
     public static Reply Errors(int status, string code, params (string Name, string Value)[] headers) =>
         Json(status, "{\"errors\": [{\"code\": \"" + code + "\", \"message\": \"" + code + " message\"}], \"requestId\": \"aRequestId\"}", headers);
 
-    public static Reply ServerError() => Errors(500, "INTERNAL_ERROR");
+    public static (string Name, string Value) KeyStatus(string status) => ("Idempotency-Key-Status", status);
 
-    public static Reply KeyInUse() => Errors(409, "IDEMPOTENCY_KEY_IN_USE");
+    public static Reply ServerError(params (string Name, string Value)[] headers) => Errors(500, "INTERNAL_ERROR", headers);
+
+    public static Reply ExecutedServerError() => ServerError(KeyStatus("executed"));
+
+    public static Reply KeyInUse(params (string Name, string Value)[] headers) => Errors(409, "IDEMPOTENCY_KEY_IN_USE", headers);
+
+    public static Reply Html(int status, string body) => async stream =>
+    {
+        var bytes = Encoding.UTF8.GetBytes(body);
+        await stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 {status} Status{status}\r\nContent-Type: text/html\r\nContent-Length: {bytes.Length}\r\n\r\n")
+            .Concat(bytes).ToArray());
+        return AfterReply.KeepConnectionOpen;
+    };
 
     public static Reply RateLimited(params (string Name, string Value)[] headers) => Errors(429, "RATE_LIMIT_EXCEEDED", headers);
 

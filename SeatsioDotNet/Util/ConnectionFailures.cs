@@ -35,6 +35,24 @@ internal static class ConnectionFailures
         return false;
     }
 
+    public static bool ClientGaveUpWaiting(Exception failure)
+    {
+        if (TimedOutConnecting(failure))
+        {
+            return false;
+        }
+
+        for (var e = failure; e != null; e = e.InnerException)
+        {
+            if (e is OperationCanceledException or TimeoutException)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private static bool RejectedBeforeSending(Exception failure)
     {
         return failure is NotSupportedException or UriFormatException or ArgumentException;

@@ -26,6 +26,14 @@ internal sealed class FakeClock : IRetryClock
         }
     }
 
+    public void Advance(TimeSpan time)
+    {
+        lock (_lock)
+        {
+            _now += time;
+        }
+    }
+
     public List<TimeSpan> Sleeps
     {
         get

@@ -18,49 +18,34 @@ public class SeatsioRestClient : RestClient, IRestClient
     public const string IdempotencyKeyHeader = "Idempotency-Key";
     public const int DefaultMaxRetries = 5;
 
+    private const int MaxRetriesAfterAFailure = 2;
     private static readonly TimeSpan MaxRetryAfter = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan MaxTotalRetryWait = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan ServerKeyLifetime = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan RetryDeadline = ServerKeyLifetime / 2;
     private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(5);
     private static readonly ConditionalWeakTable<RestRequest, SeatsioException> Failures = new();
 
-    private readonly RestClientOptions _options;
-    private readonly HttpClient _httpClient;
     private readonly IRetryClock _clock;
-    private readonly Guid? _idempotencyKey;
     private readonly RestClient _reads;
     private readonly RestClient _writes;
 
     internal int MaxRetries { get; set; }
 
     public SeatsioRestClient(RestClientOptions restClientOptions, int maxRetries = DefaultMaxRetries, HttpClient httpClient = null)
-        : this(restClientOptions, httpClient ?? CreateHttpClient(), maxRetries, SystemRetryClock.Instance, null)
+        : this(restClientOptions, httpClient ?? CreateHttpClient(), maxRetries, SystemRetryClock.Instance)
     {
     }
 
-    internal SeatsioRestClient(RestClientOptions options, HttpClient httpClient, int maxRetries, IRetryClock clock, Guid? idempotencyKey)
+    internal SeatsioRestClient(RestClientOptions options, HttpClient httpClient, int maxRetries, IRetryClock clock)
         : base(httpClient, options, configureSerialization: ConfigureSerialization)
     {
-        _options = options;
-        _httpClient = httpClient;
         _clock = clock;
-        _idempotencyKey = idempotencyKey;
         MaxRetries = maxRetries;
         _reads = new RestClient(httpClient, InnerOptions(options, options.RedirectOptions, options.Interceptors ?? new()),
             configureSerialization: ConfigureSerialization);
         _writes = new RestClient(httpClient, InnerOptions(options, new RedirectOptions { FollowRedirects = false },
             (options.Interceptors ?? new()).Append(WriteContent.Instance).ToList()), configureSerialization: ConfigureSerialization);
-    }
-
-    internal SeatsioRestClient WithIdempotencyKey(Guid idempotencyKey)
-    {
-        var client = new SeatsioRestClient(_options, _httpClient, MaxRetries, _clock, idempotencyKey);
-        foreach (var parameter in DefaultParameters)
-        {
-            client.DefaultParameters.AddParameter(parameter);
-        }
-
-        return client;
     }
 
     public static JsonSerializerOptions SeatsioJsonSerializerOptions()
@@ -116,16 +101,16 @@ public class SeatsioRestClient : RestClient, IRestClient
         Guid? key = null;
         if (isWrite)
         {
-            key = _idempotencyKey ?? Guid.NewGuid();
+            key = Guid.NewGuid();
             request.AddOrUpdateHeader(IdempotencyKeyHeader, key.Value.ToString());
         }
 
         AddMissingDefaultParameters(request);
         var client = isWrite ? _writes : _reads;
-        var deadline = _clock.MonotonicElapsed + RetryDeadline;
+        var retries = new Retries(_clock.MonotonicElapsed);
         var interceptors = request.Interceptors?.ToList();
         var outcomeIsUnknown = false;
-        for (var retryCount = 0;; retryCount++)
+        while (true)
         {
             request.Interceptors = interceptors?.ToList();
             var response = await client.ExecuteAsync(request, cancellationToken);
@@ -133,9 +118,9 @@ public class SeatsioRestClient : RestClient, IRestClient
             if ((int) response.StatusCode == 0)
             {
                 var failure = response.ErrorException;
-                outcomeIsUnknown = outcomeIsUnknown || !ConnectionFailures.NeverSent(failure);
-                if (!ConnectionFailures.IsRetryable(failure) ||
-                    !await WaitBeforeRetry(retryCount, TimeSpan.Zero, deadline, cancellationToken))
+                outcomeIsUnknown = Attempts.OutcomeIsUnknownAfter(failure, outcomeIsUnknown);
+                if (!Attempts.IsRetryable(failure, isWrite) ||
+                    !await WaitBeforeRetry(retries, true, TimeSpan.Zero, cancellationToken))
                 {
                     Failures.AddOrUpdate(request, SeatsioException.FromConnectionFailure(Describe(request), failure, key, outcomeIsUnknown));
                     return response;
@@ -150,8 +135,10 @@ public class SeatsioRestClient : RestClient, IRestClient
                 return response;
             }
 
-            outcomeIsUnknown = OutcomeIsUnknownAfter(response, outcomeIsUnknown);
-            if (!IsRetryable(response) || !await WaitBeforeRetry(retryCount, RetryAfterSeconds(response), deadline, cancellationToken))
+            outcomeIsUnknown = Attempts.OutcomeIsUnknownAfter(response, outcomeIsUnknown);
+            if (!Attempts.IsRetryable(response, isWrite) ||
+                Attempts.CouldRunAWriteThatMayHaveRunAgain(response, isWrite, outcomeIsUnknown) ||
+                !await WaitBeforeRetry(retries, !Attempts.ServerAskedToRetryLater(response), RetryAfterSeconds(response), cancellationToken))
             {
                 var status = (int) response.StatusCode;
                 if (status < 200 || status >= 300)
@@ -164,38 +151,45 @@ public class SeatsioRestClient : RestClient, IRestClient
         }
     }
 
-    private static bool OutcomeIsUnknownAfter(RestResponse response, bool outcomeWasUnknown)
+    private sealed class Retries(TimeSpan callStartedAt)
     {
-        var status = (int) response.StatusCode;
-        if (status == 429)
-        {
-            return outcomeWasUnknown;
-        }
-
-        return status >= 500 || status < 400 || ErrorResponse.IsIdempotencyKeyInUse(response);
+        public readonly TimeSpan Deadline = callStartedAt + RetryDeadline;
+        public int Count;
+        public int AfterAFailureCount;
+        public TimeSpan TotalWait = TimeSpan.Zero;
     }
 
-    private static bool IsRetryable(RestResponse response)
+    private async Task<bool> WaitBeforeRetry(Retries retries, bool afterAFailure, TimeSpan retryAfter, CancellationToken cancellationToken)
     {
-        var status = (int) response.StatusCode;
-        return status == 429 || status >= 500 || ErrorResponse.IsIdempotencyKeyInUse(response);
-    }
-
-    private async Task<bool> WaitBeforeRetry(int retryCount, TimeSpan retryAfter, TimeSpan deadline, CancellationToken cancellationToken)
-    {
-        if (retryCount >= MaxRetries || retryAfter > MaxRetryAfter)
+        var remaining = MaxTotalRetryWait - retries.TotalWait;
+        if (retries.Count >= MaxRetries || remaining <= TimeSpan.Zero)
         {
             return false;
         }
 
-        var backoff = (long) Math.Min(Math.Pow(2, retryCount + 2) * 100, RetryDeadline.TotalMilliseconds);
+        if (afterAFailure && retries.AfterAFailureCount >= MaxRetriesAfterAFailure)
+        {
+            return false;
+        }
+
+        if (retryAfter > MaxRetryAfter || retryAfter > remaining)
+        {
+            return false;
+        }
+
+        var backoff = (long) Math.Pow(2, retries.Count + 2) * 100;
         var delay = TimeSpan.FromMilliseconds(backoff / 2 + Random.Shared.NextInt64(backoff / 2 + 1));
         if (retryAfter > delay)
         {
             delay = retryAfter;
         }
 
-        if (_clock.MonotonicElapsed + delay > deadline)
+        if (delay > remaining)
+        {
+            delay = remaining;
+        }
+
+        if (_clock.MonotonicElapsed + delay > retries.Deadline)
         {
             return false;
         }
@@ -203,12 +197,21 @@ public class SeatsioRestClient : RestClient, IRestClient
         try
         {
             await _clock.SleepAsync(delay, cancellationToken);
-            return true;
         }
         catch (OperationCanceledException)
         {
             return false;
         }
+
+        if (_clock.MonotonicElapsed > retries.Deadline)
+        {
+            return false;
+        }
+
+        retries.Count++;
+        retries.AfterAFailureCount += afterAFailure ? 1 : 0;
+        retries.TotalWait += delay;
+        return true;
     }
 
     private static TimeSpan RetryAfterSeconds(RestResponse response)

@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Threading.Tasks;
 using Xunit;
 
@@ -36,6 +37,52 @@ public class RetryBackoffTest : RetryTestBase
         await Post(RestClient());
 
         Assert.Equal(new[] { TimeSpan.FromSeconds(7) }, Clock.Sleeps);
+    }
+
+    [Fact]
+    public async Task ARetryAfterHeaderShorterThanTheBackoffDoesNotShortenTheWait()
+    {
+        Server.Enqueue(FakeServer.RateLimited(), 3).Enqueue(FakeServer.RateLimited(("Retry-After", "1"))).Enqueue(FakeServer.Ok());
+
+        await Post(RestClient());
+
+        Assert.InRange(Clock.Sleeps[3].TotalMilliseconds, 1600, 3200);
+    }
+
+    [Fact]
+    public async Task TheWaitsOfOneRequestAddUpToAtMostSixtySeconds()
+    {
+        Server.Always(FakeServer.RateLimited(("Retry-After", "20")));
+
+        var e = await Assert.ThrowsAsync<RateLimitExceededException>(() => Post(RestClient()));
+
+        Assert.Equal(new[] { TimeSpan.FromSeconds(20), TimeSpan.FromSeconds(20), TimeSpan.FromSeconds(20) }, Clock.Sleeps);
+        Assert.Equal(4, Server.RequestCount);
+        Assert.Equal("RATE_LIMIT_EXCEEDED", e.Errors[0].Code);
+    }
+
+    [Fact]
+    public async Task TheLastWaitIsCutShortSoThatTheWaitsAddUpToSixtySeconds()
+    {
+        Server.Enqueue(FakeServer.RateLimited(("Retry-After", "20")), 2)
+            .Enqueue(FakeServer.RateLimited(("Retry-After", "15")))
+            .Enqueue(FakeServer.RateLimited(("Retry-After", "4")))
+            .Always(FakeServer.RateLimited());
+
+        await Assert.ThrowsAsync<RateLimitExceededException>(() => Post(RestClient()));
+
+        Assert.Equal(new[] { 20, 20, 15, 4, 1 }.Select(s => TimeSpan.FromSeconds(s)), Clock.Sleeps);
+    }
+
+    [Fact]
+    public async Task GivesUpInsteadOfRetryingBeforeRetryAfterWhenTheSixtySecondsAreNearlyUsedUp()
+    {
+        Server.Always(FakeServer.RateLimited(("Retry-After", "25")));
+
+        await Assert.ThrowsAsync<RateLimitExceededException>(() => Post(RestClient()));
+
+        Assert.Equal(new[] { TimeSpan.FromSeconds(25), TimeSpan.FromSeconds(25) }, Clock.Sleeps);
+        Assert.Equal(3, Server.RequestCount);
     }
 
     [Fact]

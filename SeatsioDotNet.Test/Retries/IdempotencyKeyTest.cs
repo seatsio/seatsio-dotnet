@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net.Http;
 using System.Threading.Tasks;
 using RestSharp;
 using Xunit;
@@ -48,7 +49,7 @@ public class IdempotencyKeyTest : RetryTestBase
     [Fact]
     public async Task EveryAttemptOfACallSendsTheSameKey()
     {
-        Server.Enqueue(FakeServer.ServerError(), 2).Enqueue(FakeServer.Ok());
+        Server.Enqueue(FakeServer.ExecutedServerError(), 2).Enqueue(FakeServer.Ok());
 
         await Post(RestClient());
 
@@ -58,37 +59,37 @@ public class IdempotencyKeyTest : RetryTestBase
     }
 
     [Fact]
-    public async Task AClientWithAnIdempotencyKeySendsItOnEveryWrite()
+    public async Task AKeySetOnARequestIsReplacedByTheClientsKey()
     {
-        Server.Enqueue(FakeServer.Ok(), 3);
-        var key = Guid.NewGuid();
-        var client = Client().WithIdempotencyKey(key);
+        Server.Enqueue(FakeServer.Ok());
+        var request = new RestRequest("/", Method.Post).AddHeader("Idempotency-Key", "f81d4fae-7dec-41d0-a765-00a0c91e6bf6");
 
-        await client.Charts.MoveToArchiveAsync("chart1");
-        await client.Events.DeleteAsync("event1");
-        await client.Events.RetrieveAsync("event1");
+        await RestClient().ExecuteAsync(request);
 
-        Assert.Equal(new[] { key.ToString(), key.ToString(), null }, Server.Requests.Select(r => r.IdempotencyKey));
+        var sent = Server.Requests.Single().HeaderValues("Idempotency-Key");
+        Assert.Single(sent);
+        Assert.NotEqual("f81d4fae-7dec-41d0-a765-00a0c91e6bf6", sent[0]);
     }
 
     [Fact]
-    public async Task AClientWithAnIdempotencyKeyKeepsTheOtherHeaders()
+    public async Task AKeyInTheDefaultHeadersOfTheCallersHttpClientIsReplacedByTheClientsKey()
     {
-        Server.Enqueue(FakeServer.Ok());
-        var client = new SeatsioClient("secretKey", "aWorkspaceKey", Server.Url, null, Clock).WithIdempotencyKey(Guid.NewGuid());
+        Server.Enqueue(FakeServer.Ok(), 2);
+        var httpClient = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false });
+        httpClient.DefaultRequestHeaders.Add("Idempotency-Key", "f81d4fae-7dec-41d0-a765-00a0c91e6bf6");
+        var client = Client(httpClient: httpClient);
 
         await client.Charts.MoveToArchiveAsync("chart1");
+        await client.Charts.MoveToArchiveAsync("chart2");
 
-        var request = Server.Requests.Single();
-        Assert.Equal("aWorkspaceKey", request.Header("X-Workspace-Key"));
-        Assert.Equal(".NET", request.Header("X-Client-Lib"));
-        Assert.StartsWith("Basic ", request.Header("Authorization"));
+        Assert.All(Server.Requests, r => Assert.Single(r.HeaderValues("Idempotency-Key")));
+        Assert.NotEqual(Server.Requests[0].IdempotencyKey, Server.Requests[1].IdempotencyKey);
     }
 
     [Fact]
     public async Task HeadersAreSentOncePerAttempt()
     {
-        Server.Enqueue(FakeServer.ServerError()).Enqueue(FakeServer.Ok());
+        Server.Enqueue(FakeServer.ExecutedServerError()).Enqueue(FakeServer.Ok());
 
         await Client().Charts.MoveToArchiveAsync("chart1");
 
@@ -98,20 +99,6 @@ public class IdempotencyKeyTest : RetryTestBase
             Assert.Single(r.HeaderValues("Idempotency-Key"));
             Assert.Single(r.HeaderValues("Authorization"));
         });
-    }
-
-    public static IEnumerable<object[]> NotV4Uuids() => new[]
-    {
-        new object[] { "f81d4fae-7dec-11d0-a765-00a0c91e6bf6" },
-        new object[] { "00000000-0000-0000-0000-000000000000" },
-        new object[] { "550e8400-e29b-41d4-c716-446655440000" }
-    };
-
-    [Theory]
-    [MemberData(nameof(NotV4Uuids))]
-    public void TheKeyMustBeAV4Uuid(string key)
-    {
-        Assert.Throws<ArgumentException>(() => Client().WithIdempotencyKey(Guid.Parse(key)));
     }
 
     public static IEnumerable<object[]> ErrorResponses() => new[]
@@ -135,6 +122,7 @@ public class IdempotencyKeyTest : RetryTestBase
         var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Post(RestClient(0)));
 
         Assert.Equal(Server.Requests.Single().IdempotencyKey, e.IdempotencyKey.ToString());
+        Assert.InRange(e.Status!.Value, 400, 599);
     }
 
     [Theory]

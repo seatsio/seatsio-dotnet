@@ -1,4 +1,6 @@
 using System;
+using System.Net.Http;
+using System.Threading;
 using System.Threading.Tasks;
 using RestSharp;
 using RestSharp.Authenticators;
@@ -18,12 +20,25 @@ public abstract class RetryTestBase : IDisposable
             Authenticator = new HttpBasicAuthenticator("secretKey", null),
             Timeout = timeout ?? TimeSpan.FromSeconds(10)
         };
-        return new SeatsioRestClient(options, SeatsioRestClient.CreateHttpClient(), maxRetries, Clock, null);
+        return new SeatsioRestClient(options, SeatsioRestClient.CreateHttpClient(), maxRetries, Clock);
     }
 
-    internal SeatsioClient Client(string url = null)
+    internal SeatsioClient Client(string url = null, HttpClient httpClient = null)
     {
-        return new SeatsioClient("secretKey", null, url ?? Server.Url, null, Clock);
+        return new SeatsioClient("secretKey", null, url ?? Server.Url, httpClient, Clock);
+    }
+
+    internal SeatsioRestClient ClientThatThrows(Func<Exception> failure, int maxRetries = SeatsioRestClient.DefaultMaxRetries)
+    {
+        return new SeatsioRestClient(new RestClientOptions(Server.Url), new HttpClient(new ThrowingHandler(failure)), maxRetries, Clock);
+    }
+
+    private sealed class ThrowingHandler(Func<Exception> failure) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            throw failure();
+        }
     }
 
     internal static Task<string> Post(SeatsioRestClient client, string body = "{}") => Send(client, Method.Post, body);

@@ -1,21 +1,26 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Net.Http;
+using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
 using RestSharp;
 using SeatsioDotNet.Util;
 using Xunit;
+using static SeatsioDotNet.Test.Retries.FakeServer;
 
 namespace SeatsioDotNet.Test.Retries;
 
 public class RetryTest : RetryTestBase
 {
+    private static readonly TimeSpan FiveMinutes = TimeSpan.FromMinutes(5);
+
     [Fact]
-    public async Task AServerErrorOnAWriteIsRetriedWithTheSameKey()
+    public async Task AServerErrorThatExecutedAWriteUnderItsKeyIsRetriedWithTheSameKey()
     {
-        Server.Enqueue(FakeServer.ServerError()).Enqueue(FakeServer.Ok("{\"ok\": true}"));
+        Server.Enqueue(ExecutedServerError()).Enqueue(Ok("{\"ok\": true}"));
 
         var response = await Post(RestClient());
 
@@ -24,22 +29,72 @@ public class RetryTest : RetryTestBase
     }
 
     [Fact]
-    public async Task AWriteThatKeepsGettingServerErrorsHasAnUnknownOutcome()
+    public async Task AWriteThatKeepsGettingServerErrorsThatExecutedItHasAnUnknownOutcome()
     {
-        Server.Enqueue(FakeServer.ServerError(), 3);
+        Server.Always(ExecutedServerError());
 
-        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Post(RestClient(2)));
+        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Post(RestClient()));
 
         Assert.Equal(3, Server.RequestCount);
         Assert.True(e.OutcomeIsUnknown);
+        Assert.Equal(500, e.Status);
         Assert.Equal(Server.Requests[0].IdempotencyKey, e.IdempotencyKey.ToString());
         Assert.Equal("INTERNAL_ERROR", e.Errors[0].Code);
+    }
+
+    public static IEnumerable<object[]> ServerErrorsThatDoNotSayTheWriteWasExecuted() => new[]
+    {
+        new object[] { "a server error without Idempotency-Key-Status" },
+        new object[] { "a bad gateway" },
+        new object[] { "a service unavailable from a load balancer" },
+        new object[] { "a gateway timeout" },
+        new object[] { "a server error marked replayed" },
+        new object[] { "a server error marked ignored" },
+        new object[] { "a server error marked ' Ignored '" }
+    };
+
+    private static Reply ServerErrorThatDoesNotSayTheWriteWasExecuted(string name) => name switch
+    {
+        "a server error without Idempotency-Key-Status" => ServerError(),
+        "a bad gateway" => Html(502, "<html>Bad Gateway</html>"),
+        "a service unavailable from a load balancer" => Html(503, "<html>Service Unavailable</html>"),
+        "a gateway timeout" => Html(504, "<html>Gateway Timeout</html>"),
+        "a server error marked replayed" => ServerError(KeyStatus("replayed")),
+        "a server error marked ignored" => ServerError(KeyStatus("ignored")),
+        "a server error marked ' Ignored '" => ServerError(KeyStatus(" Ignored ")),
+        _ => throw new ArgumentException(name)
+    };
+
+    [Theory]
+    [MemberData(nameof(ServerErrorsThatDoNotSayTheWriteWasExecuted))]
+    public async Task AWriteThatGetsAServerErrorThatDoesNotSayItWasExecutedIsNotRetriedAndHasAnUnknownOutcome(string name)
+    {
+        Server.Enqueue(ServerErrorThatDoesNotSayTheWriteWasExecuted(name)).Always(Ok());
+
+        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Post(RestClient()));
+
+        Assert.Equal(1, Server.RequestCount);
+        Assert.Empty(Clock.Sleeps);
+        Assert.True(e.OutcomeIsUnknown);
+        Assert.NotNull(e.IdempotencyKey);
+    }
+
+    [Theory]
+    [InlineData("executed")]
+    [InlineData(" Executed ")]
+    public async Task AServerErrorThatSaysTheWriteWasExecutedIsRetried(string status)
+    {
+        Server.Enqueue(ServerError(KeyStatus(status))).Enqueue(Ok());
+
+        await Post(RestClient());
+
+        Assert.Equal(2, Server.RequestCount);
     }
 
     [Fact]
     public async Task AServerErrorOnAReadIsRetried()
     {
-        Server.Enqueue(FakeServer.ServerError()).Enqueue(FakeServer.Ok());
+        Server.Enqueue(ServerError()).Enqueue(Ok());
 
         await Get(RestClient());
 
@@ -49,7 +104,7 @@ public class RetryTest : RetryTestBase
     [Fact]
     public async Task AReadNeverHasAnUnknownOutcome()
     {
-        Server.Enqueue(FakeServer.ServerError());
+        Server.Enqueue(ServerError());
 
         var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Get(RestClient(0)));
 
@@ -58,9 +113,50 @@ public class RetryTest : RetryTestBase
     }
 
     [Fact]
+    public async Task AServerErrorWithRetryAfterWaitsAtLeastThatLong()
+    {
+        Server.Enqueue(ServerError(KeyStatus("executed"), ("Retry-After", "7"))).Enqueue(Ok());
+
+        await Post(RestClient());
+
+        Assert.Equal(new[] { TimeSpan.FromSeconds(7) }, Clock.Sleeps);
+    }
+
+    [Fact]
+    public async Task AKeyInUseWithRetryAfterWaitsAtLeastThatLong()
+    {
+        Server.Enqueue(KeyInUse(("Retry-After", "7"))).Enqueue(Ok());
+
+        await Post(RestClient());
+
+        Assert.Equal(new[] { TimeSpan.FromSeconds(7) }, Clock.Sleeps);
+    }
+
+    public static IEnumerable<object[]> RetryableRepliesWithALongRetryAfter() => new[]
+    {
+        new object[] { "a server error" },
+        new object[] { "a key in use" }
+    };
+
+    [Theory]
+    [MemberData(nameof(RetryableRepliesWithALongRetryAfter))]
+    public async Task ARetryAfterOfMoreThanThirtySecondsIsNotWaitedFor(string name)
+    {
+        Server.Enqueue(name == "a server error"
+            ? ServerError(KeyStatus("executed"), ("Retry-After", "3600"))
+            : KeyInUse(("Retry-After", "3600")));
+
+        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Post(RestClient()));
+
+        Assert.Equal(1, Server.RequestCount);
+        Assert.Empty(Clock.Sleeps);
+        Assert.True(e.OutcomeIsUnknown);
+    }
+
+    [Fact]
     public async Task AKeyInUseIsRetriedWithTheSameKey()
     {
-        Server.Enqueue(FakeServer.KeyInUse()).Enqueue(FakeServer.Ok());
+        Server.Enqueue(KeyInUse()).Enqueue(Ok());
 
         await Post(RestClient());
 
@@ -70,7 +166,7 @@ public class RetryTest : RetryTestBase
     [Fact]
     public async Task AWriteWhoseKeyStaysInUseHasAnUnknownOutcome()
     {
-        Server.Enqueue(FakeServer.KeyInUse(), 3);
+        Server.Enqueue(KeyInUse(), 3);
 
         var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Post(RestClient(2)));
 
@@ -81,7 +177,7 @@ public class RetryTest : RetryTestBase
     [Fact]
     public async Task AnotherConflictIsNotRetriedAndItsOutcomeIsKnown()
     {
-        Server.Enqueue(FakeServer.Errors(409, "EVENT_KEY_ALREADY_EXISTS"));
+        Server.Enqueue(Errors(409, "EVENT_KEY_ALREADY_EXISTS"));
 
         var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Post(RestClient()));
 
@@ -92,19 +188,20 @@ public class RetryTest : RetryTestBase
     [Fact]
     public async Task AClientErrorIsNotRetriedAndItsOutcomeIsKnown()
     {
-        Server.Enqueue(FakeServer.Errors(400, "CHART_NOT_FOUND"));
+        Server.Enqueue(Errors(400, "CHART_NOT_FOUND"));
 
         var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Post(RestClient()));
 
         Assert.Equal(1, Server.RequestCount);
         Assert.False(e.OutcomeIsUnknown);
+        Assert.Equal(400, e.Status);
         Assert.Equal("CHART_NOT_FOUND", e.Errors[0].Code);
     }
 
     [Fact]
     public async Task ARateLimitedWriteHasAKnownOutcome()
     {
-        Server.Enqueue(FakeServer.RateLimited());
+        Server.Enqueue(RateLimited());
 
         var e = await Assert.ThrowsAsync<RateLimitExceededException>(() => Post(RestClient(0)));
 
@@ -114,7 +211,7 @@ public class RetryTest : RetryTestBase
     [Fact]
     public async Task ARateLimitedResponseWithoutAnErrorCodeIsARateLimitExceededException()
     {
-        Server.Enqueue(FakeServer.Json(429, "{}"));
+        Server.Enqueue(Json(429, "{}"));
 
         await Assert.ThrowsAsync<RateLimitExceededException>(() => Get(RestClient(0)));
     }
@@ -122,7 +219,7 @@ public class RetryTest : RetryTestBase
     [Fact]
     public async Task ARedirectOnAWriteIsNotFollowedAndHasAnUnknownOutcome()
     {
-        Server.Enqueue(FakeServer.Redirect(Server.Url + "/elsewhere")).Enqueue(FakeServer.Ok());
+        Server.Enqueue(Redirect(Server.Url + "/elsewhere")).Enqueue(Ok());
 
         var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Post(RestClient()));
 
@@ -133,7 +230,7 @@ public class RetryTest : RetryTestBase
     [Fact]
     public async Task ARedirectOnAReadIsFollowed()
     {
-        Server.Enqueue(FakeServer.Redirect(Server.Url + "/elsewhere")).Enqueue(FakeServer.Ok());
+        Server.Enqueue(Redirect(Server.Url + "/elsewhere")).Enqueue(Ok());
 
         await Get(RestClient());
 
@@ -143,8 +240,8 @@ public class RetryTest : RetryTestBase
     [Fact]
     public async Task AWriteRedirectedByTheCallersHttpClientHasAnUnknownOutcome()
     {
-        Server.Enqueue(FakeServer.Redirect(Server.Url + "/elsewhere")).Enqueue(FakeServer.Ok());
-        var client = new SeatsioClient("secretKey", null, Server.Url, new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = true }), Clock);
+        Server.Enqueue(Redirect(Server.Url + "/elsewhere")).Enqueue(Ok());
+        var client = Client(httpClient: new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = true }));
 
         var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => client.Charts.MoveToArchiveAsync("chart1"));
 
@@ -153,109 +250,135 @@ public class RetryTest : RetryTestBase
         Assert.Empty(Clock.Sleeps);
     }
 
-    [Fact]
-    public async Task AWriteThatIsNeverSentIsRetriedAndHasAKnownOutcome()
+    public static IEnumerable<object[]> NeverSent() => new[]
     {
-        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Post(RestClient(2, FakeServer.UrlNobodyListensOn())));
+        new object[] { "a refused connection" },
+        new object[] { "an unknown host" },
+        new object[] { "a failed TLS handshake" },
+        new object[] { "a connect timeout" }
+    };
+
+    private static Func<Exception> NeverSentFailure(string name) => name switch
+    {
+        "a refused connection" => () => new HttpRequestException(HttpRequestError.ConnectionError, "refused", new SocketException((int) SocketError.ConnectionRefused)),
+        "an unknown host" => () => new HttpRequestException(HttpRequestError.NameResolutionError, "unknown host", new SocketException((int) SocketError.HostNotFound)),
+        "a failed TLS handshake" => () => new HttpRequestException(HttpRequestError.SecureConnectionError, "handshake failed", new IOException("handshake")),
+        "a connect timeout" => () => new TaskCanceledException("connect", new TimeoutException("connect timed out")),
+        _ => throw new ArgumentException(name)
+    };
+
+    [Theory]
+    [MemberData(nameof(NeverSent))]
+    public async Task AWriteThatIsNeverSentIsRetriedTwiceAndHasAKnownOutcome(string name)
+    {
+        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Post(ClientThatThrows(NeverSentFailure(name))));
 
         Assert.Equal(2, Clock.Sleeps.Count);
         Assert.False(e.OutcomeIsUnknown);
         Assert.NotNull(e.IdempotencyKey);
-        Assert.IsType<HttpRequestException>(e.InnerException);
+    }
+
+    [Theory]
+    [MemberData(nameof(NeverSent))]
+    public async Task AReadThatIsNeverSentIsRetriedTwice(string name)
+    {
+        await Assert.ThrowsAnyAsync<SeatsioException>(() => Get(ClientThatThrows(NeverSentFailure(name))));
+
+        Assert.Equal(2, Clock.Sleeps.Count);
     }
 
     [Fact]
-    public async Task AWriteWhoseConnectTimesOutIsRetriedAndHasAKnownOutcome()
+    public async Task AWriteToAClosedPortIsRetriedAndHasAKnownOutcome()
     {
-        var client = ClientThatThrows(() => new TaskCanceledException("connect", new TimeoutException("connect timed out")));
-
-        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Post(client));
+        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Post(RestClient(url: UrlNobodyListensOn())));
 
         Assert.Equal(2, Clock.Sleeps.Count);
         Assert.False(e.OutcomeIsUnknown);
+        Assert.IsType<HttpRequestException>(e.InnerException);
     }
 
-    [Fact]
-    public async Task AWriteWhoseRequestTimesOutHasAnUnknownOutcome()
+    public static IEnumerable<object[]> LostResponsesOtherThanTimeouts() => new[]
     {
-        var client = ClientThatThrows(() => new TaskCanceledException("request", new TimeoutException("request timed out", new TaskCanceledException())));
+        new object[] { "a connection reset" },
+        new object[] { "a socket timeout" },
+        new object[] { "a response that ended early" }
+    };
 
-        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Post(client));
+    private static Func<Exception> LostResponseOtherThanATimeout(string name) => name switch
+    {
+        "a connection reset" => () => new HttpRequestException("reset", new IOException("reset", new SocketException((int) SocketError.ConnectionReset))),
+        "a socket timeout" => () => new HttpRequestException("timed out", new IOException("timed out", new SocketException((int) SocketError.TimedOut))),
+        "a response that ended early" => () => new HttpRequestException(HttpRequestError.ResponseEnded, "ended"),
+        _ => throw new ArgumentException(name)
+    };
+
+    public static IEnumerable<object[]> ClientTimeouts() => new[]
+    {
+        new object[] { "the HttpClient's timeout" },
+        new object[] { "the client's own timeout" }
+    };
+
+    private static Func<Exception> ClientTimeout(string name) => name switch
+    {
+        "the HttpClient's timeout" => () => new TaskCanceledException("request", new TimeoutException("request timed out", new TaskCanceledException())),
+        "the client's own timeout" => () => new TaskCanceledException("request"),
+        _ => throw new ArgumentException(name)
+    };
+
+    [Theory]
+    [MemberData(nameof(LostResponsesOtherThanTimeouts))]
+    public async Task AReadThatKeepsLosingItsResponseIsRetriedTwice(string name)
+    {
+        await Assert.ThrowsAnyAsync<SeatsioException>(() => Get(ClientThatThrows(LostResponseOtherThanATimeout(name))));
 
         Assert.Equal(2, Clock.Sleeps.Count);
+    }
+
+    [Theory]
+    [MemberData(nameof(ClientTimeouts))]
+    public async Task AReadThatTimesOutIsNotRetried(string name)
+    {
+        await Assert.ThrowsAnyAsync<SeatsioException>(() => Get(ClientThatThrows(ClientTimeout(name))));
+
+        Assert.Empty(Clock.Sleeps);
+    }
+
+    [Theory]
+    [MemberData(nameof(LostResponsesOtherThanTimeouts))]
+    [MemberData(nameof(ClientTimeouts))]
+    public async Task AWriteThatLosesItsResponseIsNotRetriedAndHasAnUnknownOutcome(string name)
+    {
+        var failure = ClientTimeouts().Any(row => (string) row[0] == name) ? ClientTimeout(name) : LostResponseOtherThanATimeout(name);
+
+        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Post(ClientThatThrows(failure)));
+
+        Assert.Empty(Clock.Sleeps);
         Assert.True(e.OutcomeIsUnknown);
-    }
-
-    private SeatsioRestClient ClientThatThrows(Func<Exception> failure)
-    {
-        return new SeatsioRestClient(new RestClientOptions(Server.Url), new HttpClient(new ThrowingHandler(failure)), 2, Clock, null);
-    }
-
-    private sealed class ThrowingHandler(Func<Exception> failure) : HttpMessageHandler
-    {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-        {
-            throw failure();
-        }
-    }
-
-    [Fact]
-    public async Task ADownloadIsRetried()
-    {
-        Server.Enqueue(FakeServer.ServerError()).Enqueue(FakeServer.Json(200, "a,b"));
-
-        var stream = await RestClient().DownloadStreamAsync(new RestRequest("/"));
-
-        Assert.Equal("a,b", await new System.IO.StreamReader(stream).ReadToEndAsync());
-        Assert.Equal(2, Server.RequestCount);
-    }
-
-    [Fact]
-    public async Task AFailedDownloadReturnsNull()
-    {
-        Server.Enqueue(FakeServer.ServerError());
-
-        var stream = await RestClient(0).DownloadStreamAsync(new RestRequest("/"));
-
-        Assert.Null(stream);
-    }
-
-    [Fact]
-    public async Task AFailedDownloadThrowsWithThrowOnAnyError()
-    {
-        Server.Enqueue(FakeServer.ServerError(), 2);
-        var client = new SeatsioRestClient(new RestClientOptions(Server.Url) { ThrowOnAnyError = true }, SeatsioRestClient.CreateHttpClient(), 1, Clock, null);
-
-        await Assert.ThrowsAnyAsync<SeatsioException>(() => client.DownloadStreamAsync(new RestRequest("/")));
-
-        Assert.Equal(2, Server.RequestCount);
-    }
-
-    [Fact]
-    public async Task AReadThatIsNeverSentIsRetried()
-    {
-        await Assert.ThrowsAnyAsync<SeatsioException>(() => Get(RestClient(2, FakeServer.UrlNobodyListensOn())));
-
-        Assert.Equal(2, Clock.Sleeps.Count);
+        Assert.NotNull(e.IdempotencyKey);
+        Assert.NotNull(e.InnerException);
     }
 
     public static IEnumerable<object[]> LostResponses() => FakeServer.LostResponses();
 
     [Theory]
     [MemberData(nameof(LostResponses))]
-    public async Task ALostResponseOnAWriteIsRetriedWithTheSameKey(string lost)
+    public async Task AWriteWhoseResponseIsLostIsSentOnceAndHasAnUnknownOutcome(string lost)
     {
-        Server.Enqueue(FakeServer.LostResponse(lost)).Enqueue(FakeServer.Ok());
+        Server.Enqueue(LostResponse(lost)).Always(Ok());
 
-        await Post(RestClient());
+        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Post(RestClient()));
 
-        AssertOneKeyForAllAttempts(2);
+        await Task.Delay(200);
+        Assert.Equal(1, Server.RequestCount);
+        Assert.True(e.OutcomeIsUnknown);
+        Assert.NotNull(e.IdempotencyKey);
+        Assert.NotNull(e.InnerException);
     }
 
     [Fact]
     public async Task AReadThatClosesWithoutAnAnswerIsResentByTheHttpLibraryWithoutAWait()
     {
-        Server.Enqueue(FakeServer.ClosesWithoutAnswer()).Always(FakeServer.Ok());
+        Server.Enqueue(ClosesWithoutAnswer()).Always(Ok());
 
         await Get(RestClient());
 
@@ -265,7 +388,7 @@ public class RetryTest : RetryTestBase
     [Fact]
     public async Task AReadWithATruncatedBodyIsRetriedAfterAWait()
     {
-        Server.Enqueue(FakeServer.TruncatedBody()).Always(FakeServer.Ok());
+        Server.Enqueue(TruncatedBody()).Always(Ok());
 
         await Get(RestClient());
 
@@ -274,37 +397,11 @@ public class RetryTest : RetryTestBase
     }
 
     [Theory]
-    [MemberData(nameof(LostResponses))]
-    public async Task AWriteWhoseResponsesKeepGettingLostHasAnUnknownOutcome(string lost)
-    {
-        Server.Enqueue(FakeServer.LostResponse(lost), 3);
-
-        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Post(RestClient(2)));
-
-        Assert.Equal(3, Server.RequestCount);
-        Assert.True(e.OutcomeIsUnknown);
-        Assert.NotNull(e.IdempotencyKey);
-        Assert.NotNull(e.InnerException);
-    }
-
-    [Theory]
-    [MemberData(nameof(LostResponses))]
-    public async Task TheHttpLibraryDoesNotResendAWriteByItself(string lost)
-    {
-        Server.Enqueue(FakeServer.LostResponse(lost)).Enqueue(FakeServer.Ok());
-
-        await Assert.ThrowsAnyAsync<SeatsioException>(() => Post(RestClient(0)));
-
-        await Task.Delay(200);
-        Assert.Equal(1, Server.RequestCount);
-    }
-
-    [Theory]
     [InlineData("Post")]
     [InlineData("Delete")]
     public async Task TheHttpLibraryDoesNotResendAWriteWithoutABodyOnAReusedConnection(string method)
     {
-        Server.Enqueue(FakeServer.Ok()).Enqueue(FakeServer.ClosesWithoutAnswer()).Always(FakeServer.Ok());
+        Server.Enqueue(Ok()).Enqueue(ClosesWithoutAnswer()).Always(Ok());
         var client = RestClient(0);
         await Send(client, Method.Get, null);
 
@@ -315,45 +412,97 @@ public class RetryTest : RetryTestBase
     }
 
     [Fact]
-    public async Task AWriteWhoseResponseTimesOutIsRetriedWithTheSameKey()
+    public async Task AWriteWhoseResponseTimesOutIsNotRetriedAndHasAnUnknownOutcome()
     {
-        Server.Enqueue(FakeServer.AnswersAfter(TimeSpan.FromSeconds(2))).Enqueue(FakeServer.Ok());
+        Server.Enqueue(AnswersAfter(TimeSpan.FromSeconds(2))).Always(Ok());
 
-        await Post(RestClient(timeout: TimeSpan.FromMilliseconds(200)));
+        var e = await Assert.ThrowsAsync<SeatsioTimeoutException>(() => Post(RestClient(timeout: TimeSpan.FromMilliseconds(200))));
 
-        AssertOneKeyForAllAttempts(2);
-    }
-
-    [Fact]
-    public async Task AWriteWhoseResponsesKeepTimingOutHasAnUnknownOutcome()
-    {
-        Server.Enqueue(FakeServer.AnswersAfter(TimeSpan.FromSeconds(2)), 2);
-
-        var e = await Assert.ThrowsAsync<SeatsioTimeoutException>(() => Post(RestClient(1, timeout: TimeSpan.FromMilliseconds(200))));
-
-        Assert.Equal(2, Server.RequestCount);
+        Assert.Equal(1, Server.RequestCount);
         Assert.True(e.OutcomeIsUnknown);
         Assert.IsAssignableFrom<OperationCanceledException>(e.InnerException);
     }
 
     [Fact]
+    public async Task AReadWhoseResponseTimesOutIsNotRetried()
+    {
+        Server.Enqueue(AnswersAfter(TimeSpan.FromSeconds(2))).Always(Ok());
+
+        await Assert.ThrowsAsync<SeatsioTimeoutException>(() => Get(RestClient(timeout: TimeSpan.FromMilliseconds(200))));
+
+        Assert.Equal(1, Server.RequestCount);
+        Assert.Empty(Clock.Sleeps);
+    }
+
+    [Fact]
+    public async Task RateLimitingBetweenServerErrorsDoesNotUseUpTheRetriesForServerErrors()
+    {
+        Server.Enqueue(ServerError()).Enqueue(RateLimited()).Enqueue(KeyInUse()).Enqueue(ServerError()).Always(ServerError());
+
+        await Assert.ThrowsAnyAsync<SeatsioException>(() => Get(RestClient()));
+
+        Assert.Equal(5, Server.RequestCount);
+    }
+
+    [Fact]
+    public async Task ServerErrorsBetweenRateLimitingCountTowardsMaxRetries()
+    {
+        Server.Enqueue(ServerError(), 2).Always(RateLimited());
+
+        var e = await Assert.ThrowsAsync<RateLimitExceededException>(() => Get(RestClient()));
+
+        Assert.Equal(6, Server.RequestCount);
+        Assert.Equal("RATE_LIMIT_EXCEEDED", e.Errors[0].Code);
+    }
+
+    [Fact]
+    public async Task AMaxRetriesBelowTwoAlsoLimitsTheRetriesForServerErrors()
+    {
+        Server.Always(ServerError());
+
+        await Assert.ThrowsAnyAsync<SeatsioException>(() => Get(RestClient(1)));
+
+        Assert.Equal(2, Server.RequestCount);
+    }
+
+    [Fact]
+    public async Task AMaxRetriesAboveFiveDoesNotRaiseTheRetriesForServerErrors()
+    {
+        Server.Always(ServerError());
+
+        await Assert.ThrowsAnyAsync<SeatsioException>(() => Get(RestClient(10)));
+
+        Assert.Equal(3, Server.RequestCount);
+    }
+
+    [Fact]
     public async Task AServerErrorFollowedByARefusedConnectionKeepsTheOutcomeUnknown()
     {
-        Server.Enqueue(FakeServer.ServerError());
+        Server.Enqueue(ExecutedServerError());
         Clock.OnSleep = Server.Dispose;
 
-        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Post(RestClient(2)));
+        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Post(RestClient()));
 
         Assert.Equal(2, Clock.Sleeps.Count);
         Assert.IsType<HttpRequestException>(e.InnerException);
         Assert.True(e.OutcomeIsUnknown);
     }
 
-    [Theory]
-    [MemberData(nameof(LostResponses))]
-    public async Task ALostResponseFollowedByRateLimitingKeepsTheOutcomeUnknown(string lost)
+    [Fact]
+    public async Task AServerErrorFollowedByRateLimitingKeepsTheOutcomeUnknown()
     {
-        Server.Enqueue(FakeServer.LostResponse(lost)).Enqueue(FakeServer.RateLimited(("Retry-After", "60")));
+        Server.Enqueue(ExecutedServerError()).Enqueue(RateLimited(), 5);
+
+        var e = await Assert.ThrowsAsync<RateLimitExceededException>(() => Post(RestClient()));
+
+        Assert.Equal(6, Server.RequestCount);
+        Assert.True(e.OutcomeIsUnknown);
+    }
+
+    [Fact]
+    public async Task AServerErrorFollowedByARetryAfterOverThirtySecondsKeepsTheOutcomeUnknown()
+    {
+        Server.Enqueue(ExecutedServerError()).Enqueue(RateLimited(("Retry-After", "60")));
 
         var e = await Assert.ThrowsAsync<RateLimitExceededException>(() => Post(RestClient()));
 
@@ -361,10 +510,18 @@ public class RetryTest : RetryTestBase
         Assert.True(e.OutcomeIsUnknown);
     }
 
-    [Fact]
-    public async Task AServerErrorFollowedByAClientErrorHasAKnownOutcome()
+    public static IEnumerable<object[]> ClientErrorsFromAServerThatCheckedTheKey() => new[]
     {
-        Server.Enqueue(FakeServer.ServerError()).Enqueue(FakeServer.Errors(400, "CHART_NOT_FOUND"));
+        new object[] { "executed" },
+        new object[] { "reused" }
+    };
+
+    [Theory]
+    [MemberData(nameof(ClientErrorsFromAServerThatCheckedTheKey))]
+    public async Task AServerErrorFollowedByAClientErrorFromAServerThatCheckedTheKeyHasAKnownOutcome(string keyStatus)
+    {
+        var clientError = keyStatus == "reused" ? Errors(422, "IDEMPOTENCY_KEY_REUSED", KeyStatus("reused")) : Errors(400, "CHART_NOT_FOUND", KeyStatus("executed"));
+        Server.Enqueue(ExecutedServerError()).Enqueue(clientError);
 
         var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Post(RestClient()));
 
@@ -372,15 +529,146 @@ public class RetryTest : RetryTestBase
         Assert.False(e.OutcomeIsUnknown);
     }
 
-    [Fact]
-    public async Task AClientWithAnIdempotencyKeyKeepsMaxRetries()
+    [Theory]
+    [InlineData(400)]
+    [InlineData(404)]
+    public async Task AServerErrorFollowedByAClientErrorWithoutIdempotencyKeyStatusKeepsTheOutcomeUnknown(int status)
     {
-        Server.Enqueue(FakeServer.ServerError()).Enqueue(FakeServer.Ok());
-        var client = Client().SetMaxRetries(0).WithIdempotencyKey(Guid.NewGuid());
+        Server.Enqueue(ExecutedServerError()).Enqueue(Errors(status, "SOME_ERROR"));
 
-        await Assert.ThrowsAnyAsync<SeatsioException>(() => client.Charts.MoveToArchiveAsync("chart1"));
+        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Post(RestClient()));
+
+        Assert.Equal(2, Server.RequestCount);
+        Assert.True(e.OutcomeIsUnknown);
+    }
+
+    [Fact]
+    public async Task AServerErrorFollowedByAClientErrorThatIgnoredTheKeyKeepsTheOutcomeUnknown()
+    {
+        Server.Enqueue(ExecutedServerError()).Enqueue(Errors(400, "CHART_NOT_FOUND", KeyStatus("ignored")));
+
+        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Post(RestClient()));
+
+        Assert.Equal(2, Server.RequestCount);
+        Assert.True(e.OutcomeIsUnknown);
+    }
+
+    [Fact]
+    public async Task AClientErrorThatIgnoredTheKeyOnTheFirstAttemptHasAKnownOutcome()
+    {
+        Server.Enqueue(Errors(400, "CHART_NOT_FOUND", KeyStatus("ignored")));
+
+        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Post(RestClient()));
+
+        Assert.False(e.OutcomeIsUnknown);
+    }
+
+    [Theory]
+    [InlineData(401)]
+    [InlineData(403)]
+    [InlineData(407)]
+    public async Task AServerErrorFollowedByAnAnswerFromBeforeTheKeyCheckKeepsTheOutcomeUnknown(int status)
+    {
+        Server.Enqueue(ExecutedServerError()).Enqueue(Errors(status, "NOT_ALLOWED", KeyStatus("executed")));
+
+        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Post(RestClient()));
+
+        Assert.Equal(2, Server.RequestCount);
+        Assert.True(e.OutcomeIsUnknown);
+    }
+
+    [Theory]
+    [InlineData(401)]
+    [InlineData(403)]
+    [InlineData(407)]
+    public async Task AnAnswerFromBeforeTheKeyCheckOnTheFirstAttemptHasAKnownOutcome(int status)
+    {
+        Server.Enqueue(Errors(status, "NOT_ALLOWED"));
+
+        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Post(RestClient()));
+
+        Assert.False(e.OutcomeIsUnknown);
+    }
+
+    [Fact]
+    public async Task AServerErrorFollowedByASuccessSucceeds()
+    {
+        Server.Enqueue(ExecutedServerError()).Enqueue(Ok("{\"id\": 1}"));
+
+        Assert.Equal("{\"id\": 1}", await Post(RestClient()));
+    }
+
+    [Fact]
+    public async Task ARateLimitedWriteThatIgnoredTheKeyIsRetried()
+    {
+        Server.Enqueue(RateLimited(KeyStatus("ignored"))).Enqueue(Ok());
+
+        await Post(RestClient());
+
+        Assert.Equal(2, Server.RequestCount);
+    }
+
+    public static IEnumerable<object[]> AsksToComeBackLaterButIgnoredTheKey() => new[]
+    {
+        new object[] { "a 429" },
+        new object[] { "a key in use" }
+    };
+
+    [Theory]
+    [MemberData(nameof(AsksToComeBackLaterButIgnoredTheKey))]
+    public async Task AWriteThatMayHaveRunIsNotRetriedOnceAResponseSaysTheKeyWasIgnored(string name)
+    {
+        var reply = name == "a 429" ? RateLimited(KeyStatus("ignored")) : KeyInUse(KeyStatus(" Ignored "));
+        Server.Enqueue(ExecutedServerError()).Enqueue(reply).Always(Ok());
+
+        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Post(RestClient()));
+
+        Assert.Equal(2, Server.RequestCount);
+        Assert.True(e.OutcomeIsUnknown);
+    }
+
+    [Fact]
+    public async Task NoRetryStartsMoreThanFiveMinutesAfterTheCallStarted()
+    {
+        Server.DispatchInsteadOfQueue = (_, count) =>
+        {
+            Clock.Advance(count == 1 ? FiveMinutes - TimeSpan.FromSeconds(1) : TimeSpan.Zero);
+            return Task.FromResult(ExecutedServerError());
+        };
+
+        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Post(RestClient()));
+
+        Assert.True(Clock.MonotonicElapsed <= FiveMinutes);
+        Assert.InRange(Server.RequestCount, 2, 5);
+        Assert.Equal(500, e.Status);
+        Assert.True(e.OutcomeIsUnknown);
+    }
+
+    [Fact]
+    public async Task ARetryWhoseWaitOverranTheFiveMinuteDeadlineIsNotSent()
+    {
+        Server.Always(ExecutedServerError());
+        Clock.BeforeSleep = () => Clock.Advance(FiveMinutes);
+
+        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Post(RestClient()));
 
         Assert.Equal(1, Server.RequestCount);
+        Assert.True(e.OutcomeIsUnknown);
+    }
+
+    [Fact]
+    public async Task ACallThatTookMoreThanFiveMinutesIsNotRetried()
+    {
+        Server.DispatchInsteadOfQueue = (_, _) =>
+        {
+            Clock.Advance(FiveMinutes);
+            return Task.FromResult(ExecutedServerError());
+        };
+
+        await Assert.ThrowsAnyAsync<SeatsioException>(() => Post(RestClient()));
+
+        Assert.Equal(1, Server.RequestCount);
+        Assert.Empty(Clock.Sleeps);
     }
 
     [Fact]
@@ -389,25 +677,11 @@ public class RetryTest : RetryTestBase
         Assert.Throws<ArgumentOutOfRangeException>(() => Client().SetMaxRetries(-1));
     }
 
-    [Fact]
-    public async Task NoRetryStartsMoreThanFiveMinutesAfterTheCallStarted()
-    {
-        Server.Always(FakeServer.ServerError());
-
-        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Post(RestClient(100)));
-
-        Assert.InRange(Clock.Sleeps.Count, 1, 99);
-        Assert.True(Clock.Sleeps.Aggregate(TimeSpan.Zero, (a, b) => a + b) <= TimeSpan.FromMinutes(5));
-        Assert.True(e.OutcomeIsUnknown);
-    }
-
     public static IEnumerable<object[]> RetryableReplies() => new[]
     {
         new object[] { "server error" },
         new object[] { "key in use" },
-        new object[] { "rate limited" },
-        new object[] { "closes without answer" },
-        new object[] { "truncated body" }
+        new object[] { "rate limited" }
     };
 
     [Theory]
@@ -416,12 +690,11 @@ public class RetryTest : RetryTestBase
     {
         var reply = name switch
         {
-            "server error" => FakeServer.ServerError(),
-            "key in use" => FakeServer.KeyInUse(),
-            "rate limited" => FakeServer.RateLimited(),
-            _ => FakeServer.LostResponse(name)
+            "server error" => ExecutedServerError(),
+            "key in use" => KeyInUse(),
+            _ => RateLimited()
         };
-        Server.Enqueue(reply).Enqueue(FakeServer.Ok());
+        Server.Enqueue(reply).Enqueue(Ok());
 
         await Assert.ThrowsAnyAsync<SeatsioException>(() => Post(RestClient(0)));
 
@@ -432,15 +705,25 @@ public class RetryTest : RetryTestBase
     [Fact]
     public async Task MaxRetriesZeroAlsoTurnsOffRetryingAWriteThatIsNeverSent()
     {
-        await Assert.ThrowsAnyAsync<SeatsioException>(() => Post(RestClient(0, FakeServer.UrlNobodyListensOn())));
+        await Assert.ThrowsAnyAsync<SeatsioException>(() => Post(RestClient(0, UrlNobodyListensOn())));
 
         Assert.Empty(Clock.Sleeps);
     }
 
     [Fact]
+    public async Task MaxRetriesZeroAlsoTurnsOffRetryingALostResponseOnARead()
+    {
+        Server.Enqueue(TruncatedBody()).Always(Ok());
+
+        await Assert.ThrowsAnyAsync<SeatsioException>(() => Get(RestClient(0)));
+
+        Assert.Equal(1, Server.RequestCount);
+    }
+
+    [Fact]
     public async Task SetMaxRetriesZeroOnTheClientTurnsOffRetries()
     {
-        Server.Enqueue(FakeServer.ServerError()).Enqueue(FakeServer.Ok());
+        Server.Enqueue(ExecutedServerError()).Enqueue(Ok());
 
         await Assert.ThrowsAnyAsync<SeatsioException>(() => Client().SetMaxRetries(0).Charts.MoveToArchiveAsync("chart1"));
 
@@ -451,7 +734,7 @@ public class RetryTest : RetryTestBase
     public async Task CancellingDuringTheWaitStopsRetryingAndThrowsTheLastFailure()
     {
         using var cancellation = new CancellationTokenSource();
-        Server.Always(FakeServer.ServerError());
+        Server.Always(ExecutedServerError());
         Clock.BeforeSleep = cancellation.Cancel;
 
         var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Client().Charts.MoveToArchiveAsync("chart1", cancellation.Token));
@@ -463,27 +746,30 @@ public class RetryTest : RetryTestBase
         Assert.True(cancellation.IsCancellationRequested);
     }
 
-    [Fact]
-    public async Task CancellingDuringAnAttemptStopsRetrying()
+    [Theory]
+    [InlineData("Get")]
+    [InlineData("Post")]
+    public async Task ARequestThatTheCallerCancelsIsNotRetried(string method)
     {
         using var cancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
-        Server.Enqueue(FakeServer.AnswersAfter(TimeSpan.FromSeconds(2))).Always(FakeServer.Ok());
+        Server.Enqueue(AnswersAfter(TimeSpan.FromSeconds(2))).Always(Ok());
 
-        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Client().Charts.MoveToArchiveAsync("chart1", cancellation.Token));
+        var response = await RestClient().ExecuteAsync(new RestRequest("/", Enum.Parse<Method>(method)), cancellation.Token);
+        var e = Assert.ThrowsAny<SeatsioException>(() => RestUtil.AssertOkString(response));
 
         Assert.Equal(1, Server.RequestCount);
         Assert.Empty(Clock.Sleeps);
-        Assert.True(e.OutcomeIsUnknown);
+        Assert.Equal(method == "Post", e.OutcomeIsUnknown);
     }
 
     [Fact]
     public async Task TheCallersInterceptorsRunOncePerAttempt()
     {
-        Server.Enqueue(FakeServer.ServerError()).Enqueue(FakeServer.Ok());
+        Server.Enqueue(ExecutedServerError()).Enqueue(Ok());
         var counter = new CountingInterceptor();
         var request = new RestRequest("/", Method.Post) { Interceptors = new() { counter } };
         var client = new SeatsioRestClient(new RestClientOptions(Server.Url) { Interceptors = new() { counter } },
-            SeatsioRestClient.CreateHttpClient(), 1, Clock, null);
+            SeatsioRestClient.CreateHttpClient(), 1, Clock);
 
         await client.ExecuteAsync(request);
 
@@ -511,9 +797,41 @@ public class RetryTest : RetryTestBase
     }
 
     [Fact]
+    public async Task ADownloadIsRetried()
+    {
+        Server.Enqueue(ServerError()).Enqueue(Json(200, "a,b"));
+
+        var stream = await RestClient().DownloadStreamAsync(new RestRequest("/"));
+
+        Assert.Equal("a,b", await new StreamReader(stream).ReadToEndAsync());
+        Assert.Equal(2, Server.RequestCount);
+    }
+
+    [Fact]
+    public async Task AFailedDownloadReturnsNull()
+    {
+        Server.Enqueue(ServerError());
+
+        var stream = await RestClient(0).DownloadStreamAsync(new RestRequest("/"));
+
+        Assert.Null(stream);
+    }
+
+    [Fact]
+    public async Task AFailedDownloadThrowsWithThrowOnAnyError()
+    {
+        Server.Enqueue(ServerError(), 2);
+        var client = new SeatsioRestClient(new RestClientOptions(Server.Url) { ThrowOnAnyError = true }, SeatsioRestClient.CreateHttpClient(), 1, Clock);
+
+        await Assert.ThrowsAnyAsync<SeatsioException>(() => client.DownloadStreamAsync(new RestRequest("/")));
+
+        Assert.Equal(2, Server.RequestCount);
+    }
+
+    [Fact]
     public async Task ACsvReportGoesThroughTheRetryLoop()
     {
-        Server.Enqueue(FakeServer.ServerError()).Enqueue(FakeServer.Json(200, "a,b"));
+        Server.Enqueue(ServerError()).Enqueue(Json(200, "a,b"));
 
         var csv = await Client().EventReports.FlatListCsvAsync("event1");
 
@@ -524,8 +842,8 @@ public class RetryTest : RetryTestBase
     [Fact]
     public async Task ThrowOnAnyErrorThrowsTheFailureAfterTheRetries()
     {
-        Server.Enqueue(FakeServer.ServerError(), 2);
-        var client = new SeatsioRestClient(new RestClientOptions(Server.Url) { ThrowOnAnyError = true }, SeatsioRestClient.CreateHttpClient(), 1, Clock, null);
+        Server.Enqueue(ExecutedServerError(), 2);
+        var client = new SeatsioRestClient(new RestClientOptions(Server.Url) { ThrowOnAnyError = true }, SeatsioRestClient.CreateHttpClient(), 1, Clock);
 
         var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => client.ExecuteAsync(new RestRequest("/", Method.Post)));
 

@@ -16,6 +16,8 @@ public class SeatsioException : Exception
 
     public bool OutcomeIsUnknown { get; internal set; }
 
+    public int? Status { get; private set; }
+
     protected SeatsioException(List<SeatsioApiError> errors, string requestId) : base(
         ExceptionMessage(errors))
     {
@@ -45,6 +47,13 @@ public class SeatsioException : Exception
     }
 
     public static SeatsioException From(RestResponse response)
+    {
+        var exception = FromErrorResponse(response);
+        exception.Status = (int) response.StatusCode;
+        return exception;
+    }
+
+    private static SeatsioException FromErrorResponse(RestResponse response)
     {
         var rateLimited = (int) response.StatusCode == 429;
         var errorResponse = ErrorResponse.ParseIfAny(response);

@@ -39,13 +39,8 @@ namespace SeatsioDotNet
         }
 
         internal SeatsioClient(string secretKey, string workspaceKey, string baseUrl, HttpClient httpClient, IRetryClock clock)
-            : this(CreateRestClient(secretKey, workspaceKey, baseUrl, httpClient, clock))
         {
-        }
-
-        private SeatsioClient(SeatsioRestClient restClient)
-        {
-            RestClient = restClient;
+            RestClient = CreateRestClient(secretKey, workspaceKey, baseUrl, httpClient, clock);
             Charts = new Charts.Charts(RestClient);
             Events = new Events.Events(RestClient);
             Workspaces = new Workspaces.Workspaces(RestClient);
@@ -67,27 +62,11 @@ namespace SeatsioDotNet
         {
         }
 
-        public SeatsioClient WithIdempotencyKey(Guid idempotencyKey)
-        {
-            if (!IsV4Uuid(idempotencyKey))
-            {
-                throw new ArgumentException("Idempotency key " + idempotencyKey + " is not a v4 UUID", nameof(idempotencyKey));
-            }
-
-            return new SeatsioClient(RestClient.WithIdempotencyKey(idempotencyKey));
-        }
-
         public SeatsioClient SetMaxRetries(int maxRetries)
         {
             ArgumentOutOfRangeException.ThrowIfNegative(maxRetries);
             RestClient.MaxRetries = maxRetries;
             return this;
-        }
-
-        private static bool IsV4Uuid(Guid guid)
-        {
-            var text = guid.ToString("D");
-            return text[14] == '4' && text[19] is '8' or '9' or 'a' or 'b';
         }
 
         private static SeatsioRestClient CreateRestClient(string secretKey, string workspaceKey, string baseUrl, HttpClient httpClient, IRetryClock clock)
@@ -97,7 +76,7 @@ namespace SeatsioDotNet
                 Authenticator = new HttpBasicAuthenticator(secretKey, null),
                 Timeout = TimeSpan.FromSeconds(10)
             };
-            var client = new SeatsioRestClient(options, httpClient ?? SeatsioRestClient.CreateHttpClient(), SeatsioRestClient.DefaultMaxRetries, clock, null);
+            var client = new SeatsioRestClient(options, httpClient ?? SeatsioRestClient.CreateHttpClient(), SeatsioRestClient.DefaultMaxRetries, clock);
             client.AddDefaultHeader("X-Client-Lib", ".NET");
 
             if (!string.IsNullOrEmpty(workspaceKey))

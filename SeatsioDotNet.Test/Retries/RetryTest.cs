@@ -355,6 +355,19 @@ public class RetryTest : RetryTestBase
         Assert.IsType<InvalidOperationException>(e.InnerException);
     }
 
+    [Theory]
+    [InlineData("Get")]
+    [InlineData("Post")]
+    public async Task ARequestRejectedBeforeSendingIsNotRetriedEvenWhenItWrapsANetworkFailure(string method)
+    {
+        var client = ClientThatThrows(() => new ArgumentException("a bad header", new IOException("wrapped")));
+
+        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Send(client, Enum.Parse<Method>(method), method == "Post" ? "{}" : null));
+
+        Assert.Empty(Clock.Sleeps);
+        Assert.IsType<ArgumentException>(e.InnerException);
+    }
+
     public static IEnumerable<object[]> LostResponsesOtherThanTimeouts() => new[]
     {
         new object[] { "a connection reset" },

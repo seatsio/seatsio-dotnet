@@ -225,6 +225,8 @@ public class RetryTest : RetryTestBase
 
         Assert.Equal(1, Server.RequestCount);
         Assert.True(e.OutcomeIsUnknown);
+        Assert.Equal(302, e.Status);
+        Assert.DoesNotContain("AllowAutoRedirect", e.Message);
     }
 
     [Fact]

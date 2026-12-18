@@ -90,7 +90,8 @@ namespace SeatsioDotNet
 }
 
 [Obsolete("SeatsioClient retries failed requests itself, whatever HttpClient it uses. maxRetries is ignored: use SeatsioClient.SetMaxRetries(n). " +
-          "Pass an HttpClient whose handler has AllowAutoRedirect = false.")]
+          "Pass an HttpClient whose handler has AllowAutoRedirect = false and a ConnectTimeout under 10 seconds (SocketsHttpHandler), " +
+          "so that a connection that can't be made counts as never sent.")]
 public class SeatsioMessageHandler : HttpClientHandler
 {
     public SeatsioMessageHandler(int maxRetries)

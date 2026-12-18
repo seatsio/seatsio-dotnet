@@ -89,16 +89,20 @@ public class IdempotencyKeyTest : RetryTestBase
     [Fact]
     public async Task HeadersAreSentOncePerAttempt()
     {
-        Server.Enqueue(FakeServer.ExecutedServerError()).Enqueue(FakeServer.Ok());
+        Server.Enqueue(FakeServer.ExecutedServerError()).Enqueue(FakeServer.Ok(), 2);
+        var client = Client();
 
-        await Client().Charts.MoveToArchiveAsync("chart1");
+        await client.Charts.MoveToArchiveAsync("chart1");
+        await client.Events.RetrieveAsync("event1");
 
+        Assert.Equal(3, Server.RequestCount);
         Assert.All(Server.Requests, r =>
         {
             Assert.Single(r.HeaderValues("X-Client-Lib"));
-            Assert.Single(r.HeaderValues("Idempotency-Key"));
             Assert.Single(r.HeaderValues("Authorization"));
+            Assert.Single(r.Header("User-Agent").Split(' '));
         });
+        Assert.All(Server.Requests.Take(2), r => Assert.Single(r.HeaderValues("Idempotency-Key")));
     }
 
     public static IEnumerable<object[]> ErrorResponses() => new[]

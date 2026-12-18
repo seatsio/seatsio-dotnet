@@ -19,11 +19,6 @@ internal static class ConnectionFailures
             return false;
         }
 
-        if (NeverSent(failure))
-        {
-            return true;
-        }
-
         for (var e = failure; e != null; e = e.InnerException)
         {
             if (e is HttpRequestException or IOException or SocketException or TimeoutException or OperationCanceledException)

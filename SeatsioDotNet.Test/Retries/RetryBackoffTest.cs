@@ -110,6 +110,7 @@ public class RetryBackoffTest : RetryTestBase
     [InlineData("31")]
     [InlineData("86400")]
     [InlineData("99999999999999999999")]
+    [InlineData("100000000000000000000000000000")]
     public async Task ARetryAfterHeaderOfMoreThanThirtySecondsFailsRightAway(string retryAfter)
     {
         Server.Enqueue(FakeServer.RateLimited(("Retry-After", retryAfter)));

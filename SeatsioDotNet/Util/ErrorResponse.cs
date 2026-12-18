@@ -14,6 +14,8 @@ internal sealed class ErrorResponse
 
     public bool HasErrorCode => Errors is { Count: > 0 };
 
+    public bool HasError(string code) => HasErrorCode && Errors.Any(e => e.Code == code);
+
     public static ErrorResponse ParseIfAny(RestResponse response)
     {
         if (response.ContentType == null || !response.ContentType.Contains("application/json") || response.Content == null)
@@ -47,6 +49,6 @@ internal sealed class ErrorResponse
         }
 
         var errorResponse = ParseIfAny(response);
-        return errorResponse is { HasErrorCode: true } && errorResponse.Errors.Any(e => e.Code == IdempotencyKeyInUse);
+        return errorResponse != null && errorResponse.HasError(IdempotencyKeyInUse);
     }
 }

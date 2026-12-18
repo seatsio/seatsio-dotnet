@@ -6,22 +6,20 @@ namespace SeatsioDotNet.Util;
 
 internal static class Attempts
 {
-    private const string IdempotencyKeyStatusHeader = "Idempotency-Key-Status";
-
     public static bool OutcomeIsUnknownAfter(Exception failure, bool outcomeWasUnknown)
     {
         return outcomeWasUnknown || !ConnectionFailures.NeverSent(failure);
     }
 
-    public static bool OutcomeIsUnknownAfter(RestResponse response, bool outcomeWasUnknown)
+    public static bool OutcomeIsUnknownAfter(AttemptResponse response, bool outcomeWasUnknown)
     {
-        var status = (int) response.StatusCode;
+        var status = response.Status;
         if (status == 429 || AnsweredBeforeTheKeyWasChecked(status))
         {
             return outcomeWasUnknown;
         }
 
-        var unknown = status >= 500 || status < 400 || ErrorResponse.IsIdempotencyKeyInUse(response);
+        var unknown = status >= 500 || status < 400 || response.KeyInUse;
         return unknown || (outcomeWasUnknown && !KeyWasHandled(response));
     }
 
@@ -31,14 +29,14 @@ internal static class Attempts
                (isWrite ? ConnectionFailures.NeverSent(failure) : !ConnectionFailures.ClientGaveUpWaiting(failure));
     }
 
-    public static bool IsRetryable(RestResponse response, bool isWrite)
+    public static bool IsRetryable(AttemptResponse response, bool isWrite)
     {
         if (ServerAskedToRetryLater(response))
         {
             return true;
         }
 
-        if ((int) response.StatusCode < 500)
+        if (response.Status < 500)
         {
             return false;
         }
@@ -46,12 +44,12 @@ internal static class Attempts
         return !isWrite || KeyWasHonoured(response);
     }
 
-    public static bool ServerAskedToRetryLater(RestResponse response)
+    public static bool ServerAskedToRetryLater(AttemptResponse response)
     {
-        return (int) response.StatusCode == 429 || ErrorResponse.IsIdempotencyKeyInUse(response);
+        return response.Status == 429 || response.KeyInUse;
     }
 
-    public static bool CouldRunAWriteThatMayHaveRunAgain(RestResponse response, bool isWrite, bool outcomeIsUnknown)
+    public static bool CouldRunAWriteThatMayHaveRunAgain(AttemptResponse response, bool isWrite, bool outcomeIsUnknown)
     {
         return isWrite && outcomeIsUnknown && KeyWasIgnored(response);
     }
@@ -61,20 +59,37 @@ internal static class Attempts
         return status is 401 or 403 or 407;
     }
 
-    private static bool KeyWasIgnored(RestResponse response) => KeyStatusOf(response) == "ignored";
+    private static bool KeyWasIgnored(AttemptResponse response) => response.KeyStatus == "ignored";
 
-    private static bool KeyWasHonoured(RestResponse response) => KeyStatusOf(response) == "executed";
+    private static bool KeyWasHonoured(AttemptResponse response) => response.KeyStatus == "executed";
 
-    private static bool KeyWasHandled(RestResponse response)
+    private static bool KeyWasHandled(AttemptResponse response)
     {
-        var status = KeyStatusOf(response);
-        return !string.IsNullOrEmpty(status) && status != "ignored";
+        return !string.IsNullOrEmpty(response.KeyStatus) && !KeyWasIgnored(response);
+    }
+}
+
+internal sealed class AttemptResponse
+{
+    private const string IdempotencyKeyStatusHeader = "Idempotency-Key-Status";
+
+    public AttemptResponse(RestResponse response)
+    {
+        Status = (int) response.StatusCode;
+        KeyInUse = ErrorResponse.IsIdempotencyKeyInUse(response);
+        KeyStatus = HeaderValue(response, IdempotencyKeyStatusHeader)?.Trim().ToLowerInvariant();
     }
 
-    private static string KeyStatusOf(RestResponse response)
+    public int Status { get; }
+
+    public bool KeyInUse { get; }
+
+    public string KeyStatus { get; }
+
+    public static string HeaderValue(RestResponse response, string name)
     {
         return response.Headers?
-            .FirstOrDefault(h => string.Equals(h.Name, IdempotencyKeyStatusHeader, StringComparison.OrdinalIgnoreCase))?
-            .Value?.ToString()?.Trim().ToLowerInvariant();
+            .FirstOrDefault(h => string.Equals(h.Name, name, StringComparison.OrdinalIgnoreCase))?
+            .Value?.ToString();
     }
 }

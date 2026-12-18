@@ -15,8 +15,8 @@ using SeatsioDotNet.Util;
 
 public class SeatsioRestClient : RestClient, IRestClient
 {
-    public const string IdempotencyKeyHeader = "Idempotency-Key";
-    public const int DefaultMaxRetries = 5;
+    internal const string IdempotencyKeyHeader = "Idempotency-Key";
+    internal const int DefaultMaxRetries = 5;
 
     private const int MaxRetriesAfterAFailure = 2;
     private static readonly TimeSpan MaxRetryAfter = TimeSpan.FromSeconds(30);
@@ -105,8 +105,8 @@ public class SeatsioRestClient : RestClient, IRestClient
             request.AddOrUpdateHeader(IdempotencyKeyHeader, key.Value.ToString());
         }
 
-        AddMissingDefaultParameters(request);
         var client = isWrite ? _writes : _reads;
+        AddMissingDefaultParameters(request, client);
         var retries = new Retries(_clock.MonotonicElapsed);
         var interceptors = request.Interceptors?.ToList();
         var outcomeIsUnknown = false;
@@ -135,10 +135,11 @@ public class SeatsioRestClient : RestClient, IRestClient
                 return response;
             }
 
-            outcomeIsUnknown = Attempts.OutcomeIsUnknownAfter(response, outcomeIsUnknown);
-            if (!Attempts.IsRetryable(response, isWrite) ||
-                Attempts.CouldRunAWriteThatMayHaveRunAgain(response, isWrite, outcomeIsUnknown) ||
-                !await WaitBeforeRetry(retries, !Attempts.ServerAskedToRetryLater(response), RetryAfterSeconds(response), cancellationToken))
+            var attempt = new AttemptResponse(response);
+            outcomeIsUnknown = Attempts.OutcomeIsUnknownAfter(attempt, outcomeIsUnknown);
+            if (!Attempts.IsRetryable(attempt, isWrite) ||
+                Attempts.CouldRunAWriteThatMayHaveRunAgain(attempt, isWrite, outcomeIsUnknown) ||
+                !await WaitBeforeRetry(retries, !Attempts.ServerAskedToRetryLater(attempt), RetryAfterSeconds(response), cancellationToken))
             {
                 var status = (int) response.StatusCode;
                 if (status < 200 || status >= 300)
@@ -216,22 +217,26 @@ public class SeatsioRestClient : RestClient, IRestClient
 
     private static TimeSpan RetryAfterSeconds(RestResponse response)
     {
-        var value = response.Headers?
-            .FirstOrDefault(h => string.Equals(h.Name, "Retry-After", StringComparison.OrdinalIgnoreCase))?
-            .Value?.ToString();
-        if (value == null || !decimal.TryParse(value.Trim(), System.Globalization.NumberStyles.None, null, out var seconds))
+        var value = AttemptResponse.HeaderValue(response, "Retry-After")?.Trim();
+        if (string.IsNullOrEmpty(value) || !value.All(char.IsAsciiDigit))
         {
             return TimeSpan.Zero;
         }
 
-        return seconds > (decimal) MaxRetryAfter.TotalSeconds ? TimeSpan.MaxValue : TimeSpan.FromSeconds((double) seconds);
+        if (!decimal.TryParse(value, System.Globalization.NumberStyles.None, null, out var seconds) || seconds > (decimal) MaxRetryAfter.TotalSeconds)
+        {
+            return TimeSpan.MaxValue;
+        }
+
+        return TimeSpan.FromSeconds((double) seconds);
     }
 
     internal static bool IsWrite(Method method) => method is not (Method.Get or Method.Head or Method.Options);
 
-    private void AddMissingDefaultParameters(RestRequest request)
+    private void AddMissingDefaultParameters(RestRequest request, RestClient innerClient)
     {
-        foreach (var parameter in DefaultParameters.Where(p => request.Parameters.TryFind(p.Name!) == null).ToList())
+        foreach (var parameter in DefaultParameters
+                     .Where(p => request.Parameters.TryFind(p.Name!) == null && innerClient.DefaultParameters.TryFind(p.Name!) == null).ToList())
         {
             request.AddParameter(parameter);
         }
@@ -239,7 +244,7 @@ public class SeatsioRestClient : RestClient, IRestClient
 
     private bool WasRedirected(RestRequest request, RestResponse response)
     {
-        if (response.ResponseUri == null)
+        if (response.ResponseUri == null || IsRedirect(response))
         {
             return false;
         }
@@ -253,6 +258,8 @@ public class SeatsioRestClient : RestClient, IRestClient
             return false;
         }
     }
+
+    private static bool IsRedirect(RestResponse response) => (int) response.StatusCode is >= 300 and < 400;
 
     private string Describe(RestRequest request)
     {

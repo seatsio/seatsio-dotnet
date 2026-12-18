@@ -70,7 +70,7 @@ public class SeatsioException : Exception
             return new RateLimitExceededException(errorResponse.Errors, errorResponse.RequestId);
         }
 
-        if (errorResponse.Errors.Any(e => e.Code == "BEST_AVAILABLE_OBJECTS_NOT_FOUND"))
+        if (errorResponse.HasError("BEST_AVAILABLE_OBJECTS_NOT_FOUND"))
         {
             return new BestAvailableObjectsNotFoundException(errorResponse.Errors, errorResponse.RequestId);
         }

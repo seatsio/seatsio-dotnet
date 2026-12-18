@@ -15,7 +15,8 @@ public sealed class FakeServer : IDisposable
     public enum AfterReply
     {
         KeepConnectionOpen,
-        CloseConnection
+        CloseConnection,
+        CloseConnectionGracefully
     }
 
     public delegate Task<AfterReply> Reply(Stream stream);
@@ -130,6 +131,8 @@ public sealed class FakeServer : IDisposable
 
     public static Reply ClosesWithoutAnswer() => _ => Task.FromResult(AfterReply.CloseConnection);
 
+    public static Reply ClosesGracefullyWithoutAnswer() => _ => Task.FromResult(AfterReply.CloseConnectionGracefully);
+
     public static Reply TruncatedBody() => async stream =>
     {
         await stream.WriteAsync(Encoding.ASCII.GetBytes(
@@ -216,9 +219,16 @@ public sealed class FakeServer : IDisposable
                     reply = await DispatchInsteadOfQueue(request, count);
                 }
 
-                if (await reply(stream) == AfterReply.CloseConnection)
+                var afterReply = await reply(stream);
+                if (afterReply == AfterReply.CloseConnection)
                 {
                     socket.LingerState = new LingerOption(true, 0);
+                    return;
+                }
+
+                if (afterReply == AfterReply.CloseConnectionGracefully)
+                {
+                    socket.Shutdown(SocketShutdown.Both);
                     return;
                 }
             }

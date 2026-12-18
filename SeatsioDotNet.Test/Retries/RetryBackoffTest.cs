@@ -62,6 +62,17 @@ public class RetryBackoffTest : RetryTestBase
     }
 
     [Fact]
+    public async Task NoRetryIsSentOnceTheWaitsAddUpToSixtySeconds()
+    {
+        Server.Enqueue(FakeServer.RateLimited(("Retry-After", "20")), 3).Always(FakeServer.RateLimited());
+
+        await Assert.ThrowsAsync<RateLimitExceededException>(() => Post(RestClient()));
+
+        Assert.Equal(new[] { TimeSpan.FromSeconds(20), TimeSpan.FromSeconds(20), TimeSpan.FromSeconds(20) }, Clock.Sleeps);
+        Assert.Equal(4, Server.RequestCount);
+    }
+
+    [Fact]
     public async Task TheLastWaitIsCutShortSoThatTheWaitsAddUpToSixtySeconds()
     {
         Server.Enqueue(FakeServer.RateLimited(("Retry-After", "20")), 2)

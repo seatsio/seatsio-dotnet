@@ -131,7 +131,7 @@ public class SeatsioRestClient : RestClient, IRestClient
 
             if (isWrite && WasRedirected(request, response))
             {
-                Failures.AddOrUpdate(request, SeatsioException.FromRedirectedWrite(Describe(request), response.ResponseUri, key.Value));
+                Failures.AddOrUpdate(request, SeatsioException.FromRedirectedWrite(Describe(request), response, key.Value));
                 return response;
             }
 

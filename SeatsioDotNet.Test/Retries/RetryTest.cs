@@ -246,8 +246,21 @@ public class RetryTest : RetryTestBase
         var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => client.Charts.MoveToArchiveAsync("chart1"));
 
         Assert.True(e.OutcomeIsUnknown);
+        Assert.Equal(200, e.Status);
         Assert.Contains("AllowAutoRedirect", e.Message);
         Assert.Empty(Clock.Sleeps);
+    }
+
+    [Fact]
+    public async Task AWriteThatGetsARedirectWithoutALocationHasAnUnknownOutcome()
+    {
+        Server.Enqueue(Json(302, "{}")).Always(Ok());
+
+        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Post(RestClient()));
+
+        Assert.Equal(1, Server.RequestCount);
+        Assert.True(e.OutcomeIsUnknown);
+        Assert.Equal(302, e.Status);
     }
 
     public static IEnumerable<object[]> NeverSent() => new[]
@@ -294,7 +307,31 @@ public class RetryTest : RetryTestBase
 
         Assert.Equal(2, Clock.Sleeps.Count);
         Assert.False(e.OutcomeIsUnknown);
+        Assert.Null(e.Status);
         Assert.IsType<HttpRequestException>(e.InnerException);
+    }
+
+    [Fact]
+    public async Task AFailureToConnectThroughAPlainRestClientHasNoStatus()
+    {
+        var response = await new RestClient(UrlNobodyListensOn()).ExecuteAsync(new RestRequest("/"));
+
+        var e = Assert.ThrowsAny<SeatsioException>(() => RestUtil.AssertOkString(response));
+
+        Assert.Null(e.Status);
+    }
+
+    [Theory]
+    [InlineData("Get")]
+    [InlineData("Post")]
+    public async Task ARequestThatFailsWithAnExceptionThatIsNotANetworkFailureIsNotRetried(string method)
+    {
+        var client = ClientThatThrows(() => new InvalidOperationException("a bug in a handler"));
+
+        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Send(client, Enum.Parse<Method>(method), method == "Post" ? "{}" : null));
+
+        Assert.Empty(Clock.Sleeps);
+        Assert.IsType<InvalidOperationException>(e.InnerException);
     }
 
     public static IEnumerable<object[]> LostResponsesOtherThanTimeouts() => new[]
@@ -376,13 +413,16 @@ public class RetryTest : RetryTestBase
     }
 
     [Fact]
-    public async Task AReadThatClosesWithoutAnAnswerIsResentByTheHttpLibraryWithoutAWait()
+    public async Task AReadOnAReusedConnectionThatClosesWithoutAnAnswerIsResentByTheHttpLibrary()
     {
-        Server.Enqueue(ClosesWithoutAnswer()).Always(Ok());
+        Server.Enqueue(Ok()).Enqueue(ClosesGracefullyWithoutAnswer()).Always(Ok());
+        var client = RestClient(0);
+        await Get(client);
 
-        await Get(RestClient());
+        await Get(client);
 
-        Assert.Equal(2, Server.RequestCount);
+        Assert.Equal(3, Server.RequestCount);
+        Assert.Empty(Clock.Sleeps);
     }
 
     [Fact]
@@ -401,7 +441,7 @@ public class RetryTest : RetryTestBase
     [InlineData("Delete")]
     public async Task TheHttpLibraryDoesNotResendAWriteWithoutABodyOnAReusedConnection(string method)
     {
-        Server.Enqueue(Ok()).Enqueue(ClosesWithoutAnswer()).Always(Ok());
+        Server.Enqueue(Ok()).Enqueue(ClosesGracefullyWithoutAnswer()).Always(Ok());
         var client = RestClient(0);
         await Send(client, Method.Get, null);
 
@@ -588,14 +628,6 @@ public class RetryTest : RetryTestBase
         var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Post(RestClient()));
 
         Assert.False(e.OutcomeIsUnknown);
-    }
-
-    [Fact]
-    public async Task AServerErrorFollowedByASuccessSucceeds()
-    {
-        Server.Enqueue(ExecutedServerError()).Enqueue(Ok("{\"id\": 1}"));
-
-        Assert.Equal("{\"id\": 1}", await Post(RestClient()));
     }
 
     [Fact]

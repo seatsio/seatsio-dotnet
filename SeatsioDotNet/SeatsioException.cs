@@ -49,7 +49,7 @@ public class SeatsioException : Exception
     public static SeatsioException From(RestResponse response)
     {
         var exception = FromErrorResponse(response);
-        exception.Status = (int) response.StatusCode;
+        exception.Status = response.StatusCode == 0 ? null : (int) response.StatusCode;
         return exception;
     }
 
@@ -91,10 +91,11 @@ public class SeatsioException : Exception
         return WithKey(exception, idempotencyKey, outcomeIsUnknown);
     }
 
-    internal static SeatsioException FromRedirectedWrite(string request, Uri redirectedTo, Guid idempotencyKey)
+    internal static SeatsioException FromRedirectedWrite(string request, RestResponse response, Guid idempotencyKey)
     {
-        var exception = new SeatsioException(request + " was redirected to " + redirectedTo + ". Writes must not follow redirects: " +
+        var exception = new SeatsioException(request + " was redirected to " + response.ResponseUri + ". Writes must not follow redirects: " +
                                              "use an HttpClient whose handler has AllowAutoRedirect = false.", (Exception) null);
+        exception.Status = (int) response.StatusCode;
         return WithKey(exception, idempotencyKey, true);
     }
 

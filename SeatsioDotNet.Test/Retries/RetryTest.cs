@@ -364,7 +364,7 @@ public class RetryTest : RetryTestBase
     [InlineData("Post", typeof(UriFormatException))]
     public async Task ARequestRejectedBeforeSendingIsNotRetriedEvenWhenItWrapsANetworkFailure(string method, Type rejection)
     {
-        var client = ClientThatThrows(() => (Exception) Activator.CreateInstance(rejection, "rejected", new IOException("wrapped")));
+        var client = ClientThatRejectsBeforeSending(rejection);
 
         var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Send(client, Enum.Parse<Method>(method), method == "Post" ? "{}" : null));
 
@@ -378,7 +378,7 @@ public class RetryTest : RetryTestBase
     [InlineData(typeof(UriFormatException))]
     public async Task AWriteRejectedBeforeSendingHasAKnownOutcome(Type rejection)
     {
-        var client = ClientThatThrows(() => (Exception) Activator.CreateInstance(rejection, "rejected", new IOException("wrapped")));
+        var client = ClientThatRejectsBeforeSending(rejection);
 
         var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Post(client));
 
@@ -948,6 +948,11 @@ public class RetryTest : RetryTestBase
 
         Assert.Equal(2, Server.RequestCount);
         Assert.True(e.OutcomeIsUnknown);
+    }
+
+    private SeatsioRestClient ClientThatRejectsBeforeSending(Type rejection)
+    {
+        return ClientThatThrows(() => (Exception) Activator.CreateInstance(rejection, "rejected", new IOException("wrapped")));
     }
 
     private void AssertOneKeyForAllAttempts(int attempts)

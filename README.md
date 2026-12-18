@@ -288,4 +288,4 @@ var httpClient = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = fal
 
 A write that a custom `HttpClient` redirects anyway fails with a `SeatsioException` whose `OutcomeIsUnknown` is `true`.
 
-`SeatsioMessageHandler` is obsolete: the client retries by itself, so the handler only turns off redirects. Its `maxRetries` argument is ignored; use `SetMaxRetries` instead.
+`SeatsioMessageHandler` is obsolete: the client retries by itself, so the handler only turns off redirects. Its `maxRetries` argument is ignored; use `SetMaxRetries` instead. If you passed `0` to turn retries off, call `SetMaxRetries(0)`: otherwise the client now retries failed requests itself.

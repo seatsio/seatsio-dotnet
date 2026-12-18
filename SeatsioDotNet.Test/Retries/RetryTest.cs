@@ -356,16 +356,20 @@ public class RetryTest : RetryTestBase
     }
 
     [Theory]
-    [InlineData("Get")]
-    [InlineData("Post")]
-    public async Task ARequestRejectedBeforeSendingIsNotRetriedEvenWhenItWrapsANetworkFailure(string method)
+    [InlineData("Get", typeof(ArgumentException))]
+    [InlineData("Post", typeof(ArgumentException))]
+    [InlineData("Get", typeof(NotSupportedException))]
+    [InlineData("Post", typeof(NotSupportedException))]
+    [InlineData("Get", typeof(UriFormatException))]
+    [InlineData("Post", typeof(UriFormatException))]
+    public async Task ARequestRejectedBeforeSendingIsNotRetriedEvenWhenItWrapsANetworkFailure(string method, Type rejection)
     {
-        var client = ClientThatThrows(() => new ArgumentException("a bad header", new IOException("wrapped")));
+        var client = ClientThatThrows(() => (Exception) Activator.CreateInstance(rejection, "rejected", new IOException("wrapped")));
 
         var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Send(client, Enum.Parse<Method>(method), method == "Post" ? "{}" : null));
 
         Assert.Empty(Clock.Sleeps);
-        Assert.IsType<ArgumentException>(e.InnerException);
+        Assert.IsType(rejection, e.InnerException);
     }
 
     public static IEnumerable<object[]> LostResponsesOtherThanTimeouts() => new[]

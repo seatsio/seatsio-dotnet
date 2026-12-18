@@ -372,6 +372,20 @@ public class RetryTest : RetryTestBase
         Assert.IsType(rejection, e.InnerException);
     }
 
+    [Theory]
+    [InlineData(typeof(ArgumentException))]
+    [InlineData(typeof(NotSupportedException))]
+    [InlineData(typeof(UriFormatException))]
+    public async Task AWriteRejectedBeforeSendingHasAKnownOutcome(Type rejection)
+    {
+        var client = ClientThatThrows(() => (Exception) Activator.CreateInstance(rejection, "rejected", new IOException("wrapped")));
+
+        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Post(client));
+
+        Assert.False(e.OutcomeIsUnknown);
+        Assert.NotNull(e.IdempotencyKey);
+    }
+
     public static IEnumerable<object[]> LostResponsesOtherThanTimeouts() => new[]
     {
         new object[] { "a connection reset" },

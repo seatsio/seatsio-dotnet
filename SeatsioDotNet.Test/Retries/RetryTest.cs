@@ -882,6 +882,21 @@ public class RetryTest : RetryTestBase
     }
 
     [Fact]
+    public async Task ARequestThatIsSentAgainAfterAFailureDoesNotKeepTheOldFailure()
+    {
+        Server.Enqueue(Errors(400, "CHART_NOT_FOUND")).Always(Ok());
+        var client = RestClient();
+        var request = new RestRequest("/", Method.Post);
+
+        var failed = await client.ExecuteAsync(request);
+        Assert.ThrowsAny<SeatsioException>(() => RestUtil.AssertOkString(failed));
+
+        var succeeded = await client.ExecuteAsync(request);
+
+        RestUtil.AssertOkString(succeeded);
+    }
+
+    [Fact]
     public async Task ThrowOnAnyErrorThrowsTheFailureAfterTheRetries()
     {
         Server.Enqueue(ExecutedServerError(), 2);

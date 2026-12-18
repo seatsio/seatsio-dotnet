@@ -263,7 +263,7 @@ To change the maximum number of retries, create the `SeatsioClient` as follows. 
 var client = new SeatsioClient(Region.EU(), "<WORKSPACE SECRET KEY>").SetMaxRetries(3);
 ```
 
-Passing in 0 disables automatic retries completely.
+Passing in 0 turns off the client's own retries. The `HttpClient` can still resend a `GET` by itself when a connection it reused closes before the answer arrives. It never does that for a `POST` or `DELETE`.
 
 ### Unknown outcome
 

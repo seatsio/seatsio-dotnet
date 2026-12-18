@@ -186,6 +186,17 @@ public class RetryTest : RetryTestBase
     }
 
     [Fact]
+    public async Task AKeyInUseErrorWithoutAConflictIsNotRetriedAndItsOutcomeIsKnown()
+    {
+        Server.Enqueue(Errors(400, "IDEMPOTENCY_KEY_IN_USE"));
+
+        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Post(RestClient()));
+
+        Assert.Equal(1, Server.RequestCount);
+        Assert.False(e.OutcomeIsUnknown);
+    }
+
+    [Fact]
     public async Task AClientErrorIsNotRetriedAndItsOutcomeIsKnown()
     {
         Server.Enqueue(Errors(400, "CHART_NOT_FOUND"));

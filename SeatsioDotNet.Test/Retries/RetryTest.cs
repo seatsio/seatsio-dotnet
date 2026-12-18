@@ -314,6 +314,14 @@ public class RetryTest : RetryTestBase
     }
 
     [Fact]
+    public void TheSdksOwnHandlerGivesUpOnAConnectBeforeTheRequestTimesOut()
+    {
+        var connectTimeout = SeatsioRestClient.CreateHandler().ConnectTimeout;
+
+        Assert.InRange(connectTimeout, TimeSpan.FromMilliseconds(1), TimeSpan.FromSeconds(10) - TimeSpan.FromMilliseconds(1));
+    }
+
+    [Fact]
     public async Task AFailureToConnectThroughAPlainRestClientHasNoStatus()
     {
         var response = await new RestClient(UrlNobodyListensOn()).ExecuteAsync(new RestRequest("/"));

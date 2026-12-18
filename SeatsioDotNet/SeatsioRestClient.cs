@@ -300,6 +300,11 @@ public class SeatsioRestClient : RestClient, IRestClient
 
     internal static HttpClient CreateHttpClient()
     {
-        return new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false, ConnectTimeout = ConnectTimeout });
+        return new HttpClient(CreateHandler());
+    }
+
+    internal static SocketsHttpHandler CreateHandler()
+    {
+        return new SocketsHttpHandler { AllowAutoRedirect = false, ConnectTimeout = ConnectTimeout };
     }
 }

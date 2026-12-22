@@ -24,7 +24,7 @@ public class ErrorHandlingTest : SeatsioClientTest
     [Fact]
     public void Test5xx()
     {
-        var client = new SeatsioRestClient(new RestClientOptions(HttpBinUrl));
+        var client = new SeatsioRestClient(new RestClientOptions(HttpBinUrl), 0);
 
         var e = Assert.Throws<SeatsioException>(() => RestUtil.AssertOk(client.Execute<object>(new RestRequest("/status/500"))));
 
@@ -37,7 +37,8 @@ public class ErrorHandlingTest : SeatsioClientTest
         var e = await Assert.ThrowsAsync<SeatsioException>(() =>
             new SeatsioClient("", null, "unknownProtocol://").Events.RetrieveObjectInfoAsync("unexistingEvent", "unexistingObject"));
 
-        Assert.Equal("Get  resulted in a 0  response. Body: ", e.Message);
+        Assert.StartsWith("Error while executing Get ", e.Message);
+        Assert.NotNull(e.InnerException);
         Assert.Null(e.Errors);
         Assert.Null(e.RequestId);
     }
@@ -45,11 +46,11 @@ public class ErrorHandlingTest : SeatsioClientTest
     [Fact]
     public async Task TestTimeout()
     {
-        var httpClient = new HttpClient(new SeatsioMessageHandler(0))
+        var httpClient = new HttpClient
         {
             Timeout = TimeSpan.FromMilliseconds(10)
         };
-        var client = CreateSeatsioClient(User.SecretKey, httpClient);
+        var client = CreateSeatsioClient(User.SecretKey, httpClient).SetMaxRetries(0);
 
         var e = await Assert.ThrowsAsync<SeatsioTimeoutException>(async () =>
             await client.Charts.CreateAsync());

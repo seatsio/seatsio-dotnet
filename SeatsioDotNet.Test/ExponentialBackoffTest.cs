@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Linq;
 using RestSharp;
 using Xunit;
 
@@ -16,9 +17,10 @@ public class ExponentialBackoffTest : SeatsioClientTest
 
         Assert.Equal(429, (int) response.StatusCode);
 
-        var duration = DateTimeOffset.Now.ToUnixTimeSeconds() - start.ToUnixTimeSeconds();
-        Assert.True(duration > 10);
-        Assert.True(duration < 30);
+        var duration = (DateTimeOffset.Now - start).TotalMilliseconds;
+        var minTotalWaitMs = new[] { 400, 800, 1600, 3200, 6400 }.Sum() / 2;
+        Assert.True(duration >= minTotalWaitMs);
+        Assert.True(duration < 30000);
     }
 
     [Fact]

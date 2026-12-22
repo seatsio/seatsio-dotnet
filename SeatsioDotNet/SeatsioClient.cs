@@ -9,6 +9,7 @@ using RestSharp;
 using RestSharp.Authenticators;
 using RestSharp.Serializers.Json;
 using SeatsioDotNet.Reports.Usage;
+using SeatsioDotNet.Util;
 
 namespace SeatsioDotNet
 {
@@ -25,7 +26,7 @@ namespace SeatsioDotNet
         public EventLog.EventLog EventLog { get; }
         public TicketBuyers.TicketBuyers TicketBuyers { get; }
 
-        private SeatsioRestClient RestClient;
+        private readonly SeatsioRestClient RestClient;
 
         static SeatsioClient()
         {
@@ -33,8 +34,13 @@ namespace SeatsioDotNet
         }
 
         public SeatsioClient(string secretKey, string workspaceKey, string baseUrl, HttpClient httpClient = null)
+            : this(secretKey, workspaceKey, baseUrl, httpClient, SystemRetryClock.Instance)
         {
-            RestClient = CreateRestClient(secretKey, workspaceKey, baseUrl, httpClient);
+        }
+
+        internal SeatsioClient(string secretKey, string workspaceKey, string baseUrl, HttpClient httpClient, IRetryClock clock)
+        {
+            RestClient = CreateRestClient(secretKey, workspaceKey, baseUrl, httpClient, clock);
             Charts = new Charts.Charts(RestClient);
             Events = new Events.Events(RestClient);
             Workspaces = new Workspaces.Workspaces(RestClient);
@@ -56,14 +62,21 @@ namespace SeatsioDotNet
         {
         }
 
-        private static SeatsioRestClient CreateRestClient(string secretKey, string workspaceKey, string baseUrl, HttpClient httpClient)
+        public SeatsioClient SetMaxRetries(int maxRetries)
+        {
+            ArgumentOutOfRangeException.ThrowIfNegative(maxRetries);
+            RestClient.MaxRetries = maxRetries;
+            return this;
+        }
+
+        private static SeatsioRestClient CreateRestClient(string secretKey, string workspaceKey, string baseUrl, HttpClient httpClient, IRetryClock clock)
         {
             var options = new RestClientOptions(baseUrl)
             {
                 Authenticator = new HttpBasicAuthenticator(secretKey, null),
                 Timeout = TimeSpan.FromSeconds(10)
             };
-            var client = new SeatsioRestClient(options, httpClient: httpClient);
+            var client = new SeatsioRestClient(options, httpClient ?? SeatsioRestClient.CreateHttpClient(), SeatsioRestClient.MaxRetriesAllowed, clock);
             client.AddDefaultHeader("X-Client-Lib", ".NET");
 
             if (!string.IsNullOrEmpty(workspaceKey))
@@ -76,48 +89,14 @@ namespace SeatsioDotNet
     }
 }
 
-public class SeatsioRestClient : RestClient
-{
-    public SeatsioRestClient(RestClientOptions restClientOptions, int maxRetries = 5, HttpClient httpClient = null) : base(
-        httpClient ?? new HttpClient(new SeatsioMessageHandler(maxRetries)),
-        restClientOptions,
-        configureSerialization: s =>
-            s.UseSerializer(() => new SystemTextJsonSerializer(SeatsioJsonSerializerOptions())))
-    {
-    }
-    
-    public static JsonSerializerOptions SeatsioJsonSerializerOptions()
-    {
-        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
-        options.Converters.Add(new DateOnlyConverter());
-        options.Converters.Add(new ObjectToInferredTypesConverter());
-        return options;
-    }
-}
-
+[Obsolete("SeatsioClient retries failed requests itself, whatever HttpClient it uses. maxRetries is ignored: use SeatsioClient.SetMaxRetries(n). " +
+          "Pass an HttpClient whose handler has AllowAutoRedirect = false and a ConnectTimeout under 10 seconds (SocketsHttpHandler), " +
+          "so that a connection that can't be made counts as never sent.")]
 public class SeatsioMessageHandler : HttpClientHandler
 {
-    private int MaxRetries;
-
     public SeatsioMessageHandler(int maxRetries)
     {
-        MaxRetries = maxRetries;
-    }
-
-    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,
-        CancellationToken cancellationToken)
-    {
-        var retryCount = 0;
-        var response = await base.SendAsync(request, cancellationToken);
-        while (retryCount < MaxRetries && (int) response.StatusCode == 429)
-        {
-            var waitTime = (int) Math.Pow(2, retryCount + 2) * 100;
-            retryCount++;
-            await Task.Delay(waitTime, cancellationToken);
-            response = await base.SendAsync(request, cancellationToken);
-        }
-
-        return response;
+        AllowAutoRedirect = false;
     }
 }
 

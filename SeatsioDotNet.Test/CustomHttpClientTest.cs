@@ -19,7 +19,7 @@ public class CustomHttpClientTest : SeatsioClientTest
         var retryPipeline = new ResiliencePipelineBuilder()
             .AddRetry(new RetryStrategyOptions()
             {
-                ShouldHandle = new PredicateBuilder().Handle<RateLimitExceededException>(),
+                ShouldHandle = new PredicateBuilder().Handle<RateLimitExceededException>(e => !e.OutcomeIsUnknown),
                 BackoffType = DelayBackoffType.Exponential,
                 UseJitter = true,
                 MaxRetryAttempts = 5,

@@ -16,6 +16,9 @@
     <PackageReference Include="RestSharp" Version="114.1.0" />
   </ItemGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="SeatsioDotNet.Test" />
+  </ItemGroup>
+  <ItemGroup>
     <Folder Include="Reports" />
   </ItemGroup>
 </Project>

@@ -8,4 +8,9 @@ public class RateLimitExceededException : SeatsioException
         base(errors, requestId)
     {
     }
+
+    internal RateLimitExceededException(string message, List<SeatsioApiError> errors, string requestId) :
+        base(message, errors, requestId)
+    {
+    }
 }

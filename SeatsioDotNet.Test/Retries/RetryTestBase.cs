@@ -13,7 +13,7 @@ public abstract class RetryTestBase : IDisposable
     internal readonly FakeServer Server = new();
     internal readonly FakeClock Clock = new();
 
-    internal SeatsioRestClient RestClient(int maxRetries = SeatsioRestClient.DefaultMaxRetries, string url = null, TimeSpan? timeout = null)
+    internal SeatsioRestClient RestClient(int maxRetries = SeatsioRestClient.MaxRetriesAllowed, string url = null, TimeSpan? timeout = null)
     {
         var options = new RestClientOptions(url ?? Server.Url)
         {
@@ -28,7 +28,7 @@ public abstract class RetryTestBase : IDisposable
         return new SeatsioClient("secretKey", null, url ?? Server.Url, httpClient, Clock);
     }
 
-    internal SeatsioRestClient ClientThatThrows(Func<Exception> failure, int maxRetries = SeatsioRestClient.DefaultMaxRetries)
+    internal SeatsioRestClient ClientThatThrows(Func<Exception> failure, int maxRetries = SeatsioRestClient.MaxRetriesAllowed)
     {
         return new SeatsioRestClient(new RestClientOptions(Server.Url), new HttpClient(new ThrowingHandler(failure)), maxRetries, Clock);
     }

@@ -76,7 +76,7 @@ namespace SeatsioDotNet
                 Authenticator = new HttpBasicAuthenticator(secretKey, null),
                 Timeout = TimeSpan.FromSeconds(10)
             };
-            var client = new SeatsioRestClient(options, httpClient ?? SeatsioRestClient.CreateHttpClient(), SeatsioRestClient.DefaultMaxRetries, clock);
+            var client = new SeatsioRestClient(options, httpClient ?? SeatsioRestClient.CreateHttpClient(), SeatsioRestClient.MaxRetriesAllowed, clock);
             client.AddDefaultHeader("X-Client-Lib", ".NET");
 
             if (!string.IsNullOrEmpty(workspaceKey))

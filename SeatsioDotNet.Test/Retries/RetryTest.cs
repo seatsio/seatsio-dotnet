@@ -15,8 +15,6 @@ namespace SeatsioDotNet.Test.Retries;
 
 public class RetryTest : RetryTestBase
 {
-    private static readonly TimeSpan FiveMinutes = TimeSpan.FromMinutes(5);
-
     [Fact]
     public async Task AServerErrorThatExecutedAWriteUnderItsKeyIsRetriedWithTheSameKey()
     {
@@ -567,6 +565,18 @@ public class RetryTest : RetryTestBase
         Assert.Equal(3, Server.RequestCount);
     }
 
+    [Theory]
+    [InlineData("rate limited")]
+    [InlineData("key in use")]
+    public async Task AMaxRetriesAboveFiveIsClampedToFive(string name)
+    {
+        Server.Always(name == "key in use" ? KeyInUse() : RateLimited());
+
+        await Assert.ThrowsAnyAsync<SeatsioException>(() => Post(RestClient(100)));
+
+        Assert.Equal(6, Server.RequestCount);
+    }
+
     [Fact]
     public async Task AServerErrorFollowedByARefusedConnectionKeepsTheOutcomeUnknown()
     {
@@ -709,50 +719,6 @@ public class RetryTest : RetryTestBase
 
         Assert.Equal(2, Server.RequestCount);
         Assert.True(e.OutcomeIsUnknown);
-    }
-
-    [Fact]
-    public async Task NoRetryStartsMoreThanFiveMinutesAfterTheCallStarted()
-    {
-        Server.DispatchInsteadOfQueue = (_, count) =>
-        {
-            Clock.Advance(count == 1 ? FiveMinutes - TimeSpan.FromSeconds(1) : TimeSpan.Zero);
-            return Task.FromResult(ExecutedServerError());
-        };
-
-        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Post(RestClient()));
-
-        Assert.True(Clock.MonotonicElapsed <= FiveMinutes);
-        Assert.InRange(Server.RequestCount, 2, 5);
-        Assert.Equal(500, e.Status);
-        Assert.True(e.OutcomeIsUnknown);
-    }
-
-    [Fact]
-    public async Task ARetryWhoseWaitOverranTheFiveMinuteDeadlineIsNotSent()
-    {
-        Server.Always(ExecutedServerError());
-        Clock.BeforeSleep = () => Clock.Advance(FiveMinutes);
-
-        var e = await Assert.ThrowsAnyAsync<SeatsioException>(() => Post(RestClient()));
-
-        Assert.Equal(1, Server.RequestCount);
-        Assert.True(e.OutcomeIsUnknown);
-    }
-
-    [Fact]
-    public async Task ACallThatTookMoreThanFiveMinutesIsNotRetried()
-    {
-        Server.DispatchInsteadOfQueue = (_, _) =>
-        {
-            Clock.Advance(FiveMinutes);
-            return Task.FromResult(ExecutedServerError());
-        };
-
-        await Assert.ThrowsAnyAsync<SeatsioException>(() => Post(RestClient()));
-
-        Assert.Equal(1, Server.RequestCount);
-        Assert.Empty(Clock.Sleeps);
     }
 
     [Fact]

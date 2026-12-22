@@ -16,13 +16,11 @@ using SeatsioDotNet.Util;
 public class SeatsioRestClient : RestClient, IRestClient
 {
     internal const string IdempotencyKeyHeader = "Idempotency-Key";
-    internal const int DefaultMaxRetries = 5;
+    internal const int MaxRetriesAllowed = 5;
 
     private const int MaxRetriesAfterAFailure = 2;
     private static readonly TimeSpan MaxRetryAfter = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan MaxTotalRetryWait = TimeSpan.FromSeconds(60);
-    private static readonly TimeSpan ServerKeyLifetime = TimeSpan.FromMinutes(10);
-    private static readonly TimeSpan RetryDeadline = ServerKeyLifetime / 2;
     private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(5);
     private static readonly ConditionalWeakTable<RestRequest, SeatsioException> Failures = new();
 
@@ -30,9 +28,15 @@ public class SeatsioRestClient : RestClient, IRestClient
     private readonly RestClient _reads;
     private readonly RestClient _writes;
 
-    internal int MaxRetries { get; set; }
+    private int _maxRetries;
 
-    public SeatsioRestClient(RestClientOptions restClientOptions, int maxRetries = DefaultMaxRetries, HttpClient httpClient = null)
+    internal int MaxRetries
+    {
+        get => _maxRetries;
+        set => _maxRetries = Math.Min(value, MaxRetriesAllowed);
+    }
+
+    public SeatsioRestClient(RestClientOptions restClientOptions, int maxRetries = MaxRetriesAllowed, HttpClient httpClient = null)
         : this(restClientOptions, httpClient ?? CreateHttpClient(), maxRetries, SystemRetryClock.Instance)
     {
     }
@@ -107,7 +111,7 @@ public class SeatsioRestClient : RestClient, IRestClient
 
         var client = isWrite ? _writes : _reads;
         AddMissingDefaultParameters(request, client);
-        var retries = new Retries(_clock.MonotonicElapsed);
+        var retries = new Retries();
         var interceptors = request.Interceptors?.ToList();
         var outcomeIsUnknown = false;
         while (true)
@@ -152,9 +156,8 @@ public class SeatsioRestClient : RestClient, IRestClient
         }
     }
 
-    private sealed class Retries(TimeSpan callStartedAt)
+    private sealed class Retries
     {
-        public readonly TimeSpan Deadline = callStartedAt + RetryDeadline;
         public int Count;
         public int AfterAFailureCount;
         public TimeSpan TotalWait = TimeSpan.Zero;
@@ -190,21 +193,11 @@ public class SeatsioRestClient : RestClient, IRestClient
             delay = remaining;
         }
 
-        if (_clock.MonotonicElapsed + delay > retries.Deadline)
-        {
-            return false;
-        }
-
         try
         {
             await _clock.SleepAsync(delay, cancellationToken);
         }
         catch (OperationCanceledException)
-        {
-            return false;
-        }
-
-        if (_clock.MonotonicElapsed > retries.Deadline)
         {
             return false;
         }
